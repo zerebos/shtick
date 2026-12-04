@@ -402,6 +402,9 @@ func TestPwsh(t *testing.T) {
 		"_shtick_hook 'Git status -s'",
 		"_shtick_hook 'k get pods'",
 		`"exit code kept: $LASTEXITCODE"`,
+		// same counts, new body: the dump must still refresh
+		"function gst { git stash @args }",
+		"_shtick_hook 'git stash list'",
 		"shtick top",
 		"shtick defs",
 	}, "\n") + "\n"
@@ -418,6 +421,7 @@ func TestPwsh(t *testing.T) {
 	for _, want := range []string{
 		`shtick: gst = git status`,
 		`exit code kept: 7`,
+		`shtick: gst = git stash`,
 		`(?m)^k\s+alias\s+1\b`,
 		`(?m)^Get-Thing\s+function\s+no\b`,
 		`(?m)^gst\s+function\s+yes\b`,

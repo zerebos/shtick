@@ -53,12 +53,20 @@ function global:_shtick_mkdir([string]$dir) {
 }
 
 # Write this shell's aliases and functions for the binary to read, NUL
-# separated: kind, name, source, value. Only writes when the counts change.
+# separated: kind, name, source, value. Only writes when a definition changes.
+# The signature holds every alias name and target and every function name and
+# body, so redefining one at the prompt is picked up, not just adding or
+# removing one. The strings are already in memory; joining them costs far
+# less than starting the binary.
 function global:_shtick_dump {
   $als = @(Get-ChildItem -Path alias:)
   $fns = @(Get-ChildItem -Path function:)
-  $sig = "$($als.Count) $($fns.Count)"
-  if ($sig -eq $global:_shtickSig -and (Test-Path -LiteralPath $global:_shtickDefs)) { return }
+  $sigb = [System.Text.StringBuilder]::new()
+  foreach ($a in $als) { [void]$sigb.Append($a.Name).Append([char]1).Append($a.Definition).Append([char]1) }
+  [void]$sigb.Append([char]2)
+  foreach ($f in $fns) { [void]$sigb.Append($f.Name).Append([char]1).Append($f.Definition).Append([char]1) }
+  $sig = $sigb.ToString()
+  if ($sig -ceq $global:_shtickSig -and (Test-Path -LiteralPath $global:_shtickDefs)) { return }
 
   $sb = [System.Text.StringBuilder]::new()
   $nul = [char]0
