@@ -1,5 +1,5 @@
-// Package history reads zsh history files, plain or extended, and bash
-// history files, with or without timestamps.
+// Package history reads shell history files: zsh (plain or extended), bash
+// (with or without timestamps), and PSReadLine.
 package history
 
 import (
@@ -120,6 +120,7 @@ type Format string
 const (
 	Zsh  Format = "zsh"
 	Bash Format = "bash"
+	Pwsh Format = "pwsh" // PSReadLine
 )
 
 // Load reads and parses a history file in the given format.
@@ -128,8 +129,11 @@ func Load(file string, format Format) ([]Entry, error) {
 	if err != nil {
 		return nil, err
 	}
-	if format == Bash {
+	switch format {
+	case Bash:
 		return ParseBash(data), nil
+	case Pwsh:
+		return ParsePSReadLine(data), nil
 	}
 	return Parse(data), nil
 }
