@@ -1,6 +1,7 @@
 package suggest
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/zerebos/shtick/internal/defs"
@@ -51,5 +52,50 @@ func TestName(t *testing.T) {
 	}
 	if got := name("npm run --silent", func(string) bool { return false }); got != "nrs" {
 		t.Errorf("got %q", got)
+	}
+}
+
+func TestFindOnlySkipsCoveredCommands(t *testing.T) {
+	s := &defs.Set{Functions: map[string]defs.Def{
+		"sync": {Kind: defs.Function, Name: "sync", Value: "git fetch; git status"},
+		"gco":  {Kind: defs.Function, Name: "gco", Value: "git checkout"},
+	}}
+	lines := []string{
+		"git fetch && git status; git status",
+		"git checkout; git checkout main",
+	}
+	got := Find(lines, s, Options{MinCount: 1})
+	want := []Suggestion{
+		{Command: "git checkout main", Count: 1, Name: "gcm"},
+		{Command: "git status", Count: 1, Name: "gs"},
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+}
+
+func TestFindPowerShellCommandCase(t *testing.T) {
+	s := &defs.Set{Shell: defs.Pwsh, Functions: map[string]defs.Def{
+		"gst": {Kind: defs.Function, Shell: defs.Pwsh, Name: "gst", Value: "git status @args"},
+	}}
+	lines := []string{"Git status", "Git status", "Git checkout Main", "git checkout Main", "git Checkout Main"}
+	got := Find(lines, s, Options{MinCount: 2})
+	want := []Suggestion{{Command: "Git checkout Main", Count: 2, Name: "gcm"}}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+}
+
+func TestNameUnicode(t *testing.T) {
+	if got := name("git überblick", func(s string) bool { return s == "gü" }); got != "güb" {
+		t.Errorf("got %q, want güb", got)
+	}
+}
+
+func TestFindNoFreeName(t *testing.T) {
+	lines := []string{"docker compose", "git status"}
+	got := Find(lines, &defs.Set{}, Options{MinCount: 1, Limit: 1, Taken: func(s string) bool { return s != "gs" }})
+	if len(got) != 1 || got[0].Name != "gs" {
+		t.Errorf("got %+v, want only gs", got)
 	}
 }

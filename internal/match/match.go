@@ -199,12 +199,18 @@ func Nudgeable(d defs.Def) bool {
 
 // Line returns the events for one typed line.
 func (m *Matcher) Line(line string) []Event {
-	cmds := m.sh.Split(line)
+	events, _ := m.Match(m.sh.Split(line))
+	return events
+}
+
+// Match returns events for a parsed line and marks each command covered by
+// a used alias or function or by a missed shortcut, including multi-command spans.
+func (m *Matcher) Match(cmds []shparse.Command) ([]Event, []bool) {
 	var events []Event
 	// typed keeps every word as typed (modifiers included) so templates that
 	// start with sudo or noglob match literally
 	typed := make([][]string, len(cmds))
-	usedCmd := make([]bool, len(cmds))
+	covered := make([]bool, len(cmds))
 
 	for i, c := range cmds {
 		for _, w := range c {
@@ -223,10 +229,10 @@ func (m *Matcher) Line(line string) []Event {
 		}
 		if d, ok := m.alias(word.Text); ok {
 			events = append(events, Event{Kind: Used, Def: defs.Alias, Name: d.Name})
-			usedCmd[i] = true
+			covered[i] = true
 		} else if d, ok := m.function(word.Text); ok {
 			events = append(events, Event{Kind: Used, Def: defs.Function, Name: d.Name})
-			usedCmd[i] = true
+			covered[i] = true
 		}
 	}
 
@@ -240,19 +246,18 @@ func (m *Matcher) Line(line string) []Event {
 			continue
 		}
 		for _, t := range m.templatesFor(words[0]) {
-			if start+len(t.cmds) <= len(typed) && m.matchAt(t, typed, usedCmd, start) {
+			if start+len(t.cmds) <= len(typed) && m.matchAt(t, typed, covered, start) {
 				cands = append(cands, cand{t: t, start: start, end: start + len(t.cmds)})
 			}
 		}
 	}
 	// most specific first, then accept non-overlapping spans
 	sort.SliceStable(cands, func(i, j int) bool { return cands[i].t.words > cands[j].t.words })
-	taken := make([]bool, len(typed))
 	var missed []cand
 	for _, c := range cands {
 		free := true
 		for k := c.start; k < c.end; k++ {
-			if taken[k] {
+			if covered[k] {
 				free = false
 				break
 			}
@@ -261,7 +266,7 @@ func (m *Matcher) Line(line string) []Event {
 			continue
 		}
 		for k := c.start; k < c.end; k++ {
-			taken[k] = true
+			covered[k] = true
 		}
 		missed = append(missed, c)
 	}
@@ -274,7 +279,7 @@ func (m *Matcher) Line(line string) []Event {
 			Expansion: expansion(c.t),
 		})
 	}
-	return events
+	return events, covered
 }
 
 func (m *Matcher) matchAt(t template, typed [][]string, used []bool, start int) bool {

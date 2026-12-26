@@ -43,28 +43,31 @@ func Find(lines []string, set *defs.Set, opt Options) []Suggestion {
 	m := match.New(set)
 	sh := shparse.ForShell(string(set.Shell))
 	counts := map[string]int{}
+	spelling := map[string]string{}
 	for _, line := range lines {
-		covered := map[string]bool{}
-		for _, e := range m.Line(line) {
-			if e.Kind == match.Missed {
-				covered[e.Expansion] = true
-			}
-		}
-		for _, c := range sh.Split(line) {
-			s := sh.Strip(c)
-			if len(s) < 2 || set.Has(s[0].Text) {
+		cmds := sh.Split(line)
+		_, covered := m.Match(cmds)
+		for i, c := range cmds {
+			if covered[i] {
 				continue
 			}
-			words := s.Texts()
-			for n := 2; n <= 3 && n <= len(words); n++ {
-				if !plain(s[:n]) {
-					break
+			s := sh.Strip(c)
+			if len(s) < 2 || !plain(s[:2]) {
+				continue
+			}
+			command := s[0].Text
+			if sh.CaseInsensitive {
+				// Ignore case only in the command name, keeping the first spelling.
+				key := strings.ToLower(command)
+				if _, ok := spelling[key]; !ok {
+					spelling[key] = command
 				}
-				key := strings.Join(words[:n], " ")
-				if coveredBy(key, covered) {
-					continue
-				}
-				counts[key]++
+				command = spelling[key]
+			}
+			prefix := command + " " + s[1].Text
+			counts[prefix]++
+			if len(s) >= 3 && plain(s[2:3]) {
+				counts[prefix+" "+s[2].Text]++
 			}
 		}
 	}
@@ -85,21 +88,26 @@ func Find(lines []string, set *defs.Set, opt Options) []Suggestion {
 		return out[i].Command < out[j].Command
 	})
 	out = dropShadowed(out)
-	if len(out) > opt.Limit {
-		out = out[:opt.Limit]
-	}
 	used := map[string]bool{}
-	for i := range out {
-		cmd := out[i].Command
+	named := out[:0]
+	for _, candidate := range out {
+		cmd := candidate.Command
 		if sh.CaseInsensitive {
 			cmd = strings.ToLower(cmd) // Get-ChildItem -Recurse -> gr, not GR
 		}
-		out[i].Name = name(cmd, func(s string) bool {
+		candidate.Name = name(cmd, func(s string) bool {
 			return used[s] || set.Defined(s) || (opt.Taken != nil && opt.Taken(s))
 		})
-		used[out[i].Name] = true
+		if candidate.Name == "" {
+			continue
+		}
+		used[candidate.Name] = true
+		named = append(named, candidate)
+		if len(named) == opt.Limit {
+			break
+		}
 	}
-	return out
+	return named
 }
 
 // plain words only: no quotes, expansions, globs, paths, or redirections.
@@ -110,15 +118,6 @@ func plain(ws shparse.Command) bool {
 		}
 	}
 	return true
-}
-
-func coveredBy(key string, covered map[string]bool) bool {
-	for exp := range covered {
-		if strings.HasPrefix(exp, key) || strings.HasPrefix(key, exp) {
-			return true
-		}
-	}
-	return false
 }
 
 // dropShadowed removes a two word prefix when its three word extension is
@@ -145,26 +144,27 @@ func dropShadowed(in []Suggestion) []Suggestion {
 }
 
 // name builds initials (git status -> gs) and lengthens them until free.
+// It returns an empty string when no candidate is available.
 func name(cmd string, taken func(string) bool) string {
-	words := strings.Fields(cmd)
-	var parts []string
-	for _, w := range words {
-		parts = append(parts, strings.TrimLeft(w, "-"))
-	}
-	base := ""
-	for _, p := range parts {
-		if p != "" {
-			base += p[:1]
+	var initials, last []rune
+	for _, word := range strings.Fields(cmd) {
+		part := strings.TrimLeft(word, "-")
+		if part != "" {
+			last = []rune(part)
+			initials = append(initials, last[0])
 		}
 	}
+	if len(initials) == 0 {
+		return ""
+	}
+	base := string(initials)
 	if !taken(base) {
 		return base
 	}
 	// grow using more letters of the last word: gs, gst, gsta
-	last := parts[len(parts)-1]
-	prefix := base[:len(base)-1]
+	prefix := string(initials[:len(initials)-1])
 	for n := 2; n <= len(last); n++ {
-		c := prefix + last[:n]
+		c := prefix + string(last[:n])
 		if !taken(c) {
 			return c
 		}
@@ -175,5 +175,5 @@ func name(cmd string, taken func(string) bool) string {
 			return c
 		}
 	}
-	return base
+	return ""
 }
