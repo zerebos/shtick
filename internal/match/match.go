@@ -45,6 +45,7 @@ type Matcher struct {
 	// byFold finds aliases and functions by lowercased name, for shells
 	// whose command names are case-insensitive.
 	aliasFold, funcFold map[string]defs.Def
+	skippedAliases      map[string]bool
 }
 
 // New indexes a definition set.
@@ -55,13 +56,6 @@ func New(set *defs.Set) *Matcher {
 		byFirst:  map[string][]defs.Def{},
 		compiled: map[string][]template{},
 	}
-	for _, src := range []map[string]defs.Def{set.Aliases, set.Functions} {
-		for _, d := range src {
-			if f := m.fold(firstToken(d.Value)); f != "" {
-				m.byFirst[f] = append(m.byFirst[f], d)
-			}
-		}
-	}
 	if m.sh.CaseInsensitive {
 		m.aliasFold, m.funcFold = map[string]defs.Def{}, map[string]defs.Def{}
 		for n, d := range set.Aliases {
@@ -71,7 +65,36 @@ func New(set *defs.Set) *Matcher {
 			m.funcFold[strings.ToLower(n)] = d
 		}
 	}
+	for _, d := range set.Skipped {
+		if d.Kind == defs.Alias {
+			if m.skippedAliases == nil {
+				m.skippedAliases = make(map[string]bool)
+			}
+			m.skippedAliases[m.fold(d.Name)] = true
+		}
+	}
+	for _, src := range []map[string]defs.Def{set.Aliases, set.Functions} {
+		for _, d := range src {
+			if m.Shadowed(d) {
+				continue
+			}
+			if f := m.fold(firstToken(d.Value)); f != "" {
+				m.byFirst[f] = append(m.byFirst[f], d)
+			}
+		}
+	}
 	return m
+}
+
+// Shadowed reports whether invoking a function by name would run an
+// alias instead. Even an untracked PowerShell built-in can hide a function.
+func (m *Matcher) Shadowed(d defs.Def) bool {
+	if d.Kind != defs.Function {
+		return false
+	}
+	_, alias := m.alias(d.Name)
+	_, global := m.set.Globals[d.Name]
+	return alias || global || m.skippedAliases[m.fold(d.Name)]
 }
 
 // fold normalizes a command word for lookups.
@@ -228,7 +251,7 @@ func (m *Matcher) Match(cmds []shparse.Command) ([]Event, []bool) {
 		if d, ok := m.alias(word.Text); ok {
 			events = append(events, Event{Kind: Used, Def: defs.Alias, Name: d.Name})
 			covered[i] = true
-		} else if d, ok := m.function(word.Text); ok {
+		} else if d, ok := m.function(word.Text); ok && !m.Shadowed(d) {
 			events = append(events, Event{Kind: Used, Def: defs.Function, Name: d.Name})
 			covered[i] = true
 		}

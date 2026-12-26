@@ -36,7 +36,7 @@ func Unmetafy(b []byte) []byte {
 	return out
 }
 
-var extended = regexp.MustCompile(`^: (\d+):\d+;`)
+var extended = regexp.MustCompile(`(?m)^: (\d+):\d+;`)
 
 // Parse splits history data into entries. Lines ending in an odd number of
 // backslashes continue onto the next line, which is how zsh stores multiline
@@ -80,8 +80,16 @@ func trailingBackslashes(s string) int {
 
 var bashStamp = regexp.MustCompile(`^#\d+$`)
 
-// BashStamped reports whether the file starts with a bash timestamp.
-func BashStamped(data []byte) bool {
+// Stamped reports whether to use timestamps for the import cutoff.
+// Extended zsh entries can follow plain entries. Bash decides the format
+// of the whole file from the first line, as in ParseBash.
+func Stamped(data []byte, format Format) bool {
+	if format == Zsh {
+		return extended.Match(data)
+	}
+	if format != Bash {
+		return false
+	}
 	first, _, _ := bytes.Cut(data, []byte{'\n'})
 	return bashStamp.Match(first)
 }
@@ -93,7 +101,7 @@ func BashStamped(data []byte) bool {
 // Unlike zsh, bash writes bytes as they are, so nothing is unmetafied.
 func ParseBash(data []byte) []Entry {
 	lines := strings.Split(string(data), "\n")
-	stamped := BashStamped(data)
+	stamped := Stamped(data, Bash)
 	var out []Entry
 	var pending int64 // timestamp waiting for its first line
 	newEntry := false

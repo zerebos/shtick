@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -147,8 +146,8 @@ func TestImportZshDumpIgnoresLoginShell(t *testing.T) {
 	if _, stderr, code := call(t, time.Unix(500, 0), "import", "--defs", defs, "--histfile", hist); code != 0 {
 		t.Fatal(stderr)
 	}
-	data, _ := os.ReadFile(filepath.Join(os.Getenv("SHTICK_DATA_DIR"), "usage.tsv"))
-	if want := "100\talias\tgst\thistory\n200\tmissed\tgst\thistory\n"; string(data) != want {
+	data, _ := os.ReadFile(filepath.Join(os.Getenv("SHTICK_DATA_DIR"), "v2", "history-zsh.tsv"))
+	if want := "100\tzsh\tused\talias\tgst\n200\tzsh\tmissed\talias\tgst\n"; string(data) != want {
 		t.Errorf("usage log = %q, want %q", data, want)
 	}
 }
@@ -164,7 +163,8 @@ func TestHookNeverFails(t *testing.T) {
 func TestImportOnlyBeforeLiveTracking(t *testing.T) {
 	defs := setup(t)
 	hist := filepath.Join(t.TempDir(), "hist")
-	os.WriteFile(hist, []byte(": 100:0;gst\n: 200:0;git status\n: 300:0;gco main\n: 400:0;gst\n"), 0o600)
+	// A plain entry before the first timestamp must not disable the cutoff.
+	os.WriteFile(hist, []byte("gst\n: 100:0;gst\n: 200:0;git status\n: 300:0;gco main\n: 400:0;gst\n"), 0o600)
 
 	// live tracking started at 300, so only entries before that import
 	call(t, time.Unix(300, 0), "hook", "--defs", defs, "--", "gco main")
@@ -338,11 +338,11 @@ func TestPwshImportStopsAtMark(t *testing.T) {
 	defs, dir := setupPwsh(t)
 	hist := filepath.Join(dir, "ConsoleHost_history.txt")
 	before := "git status\r\nk get pods\r\n"
+	os.WriteFile(hist, []byte(before), 0o600)
+	call(t, time.Unix(250, 0), "mark", "pwsh", hist)
 	os.WriteFile(hist, []byte(before+"gst\r\n"), 0o600)
-	os.MkdirAll(filepath.Join(dir, "state"), 0o700)
-	os.WriteFile(filepath.Join(dir, "state", "pwsh-history.mark"), []byte(strconv.Itoa(len(before))), 0o600)
 
-	// a zsh import must not count as this shell's import
+	// The legacy log stays intact and is excluded from v2 reports.
 	os.MkdirAll(filepath.Join(dir, "data"), 0o700)
 	os.WriteFile(filepath.Join(dir, "data", "usage.tsv"), []byte("50\talias\tgst\thistory\n"), 0o600)
 	call(t, time.Unix(300, 0), "hook", "--defs", defs, "--", "gst")
@@ -355,12 +355,13 @@ func TestPwshImportStopsAtMark(t *testing.T) {
 		t.Errorf("second import should refuse, got %d %q", code, stderr)
 	}
 	call(t, time.Unix(500, 0), "import", "--defs", defs, "--histfile", hist, "--force")
-	data, _ := os.ReadFile(filepath.Join(dir, "data", "usage.tsv"))
-	if got := strings.Count(string(data), "\thistory-pwsh\n"); got != 2 {
+	data, _ := os.ReadFile(filepath.Join(dir, "data", "v2", "history-pwsh.tsv"))
+	if got := strings.Count(string(data), "\tpwsh\t"); got != 2 {
 		t.Errorf("want 2 pwsh history records after --force, got %d:\n%s", got, data)
 	}
-	if !strings.Contains(string(data), "50\talias\tgst\thistory\n") {
-		t.Errorf("--force dropped the zsh import:\n%s", data)
+	old, _ := os.ReadFile(filepath.Join(dir, "data", "usage.tsv"))
+	if string(old) != "50\talias\tgst\thistory\n" {
+		t.Errorf("legacy log changed: %q", old)
 	}
 }
 
@@ -669,15 +670,16 @@ func TestBashRedefine(t *testing.T) {
 
 func TestBashImportHistoryBoundary(t *testing.T) {
 	for _, tc := range []struct {
-		name, contents, mark string
-		backup               bool
-		want                 int
-		warn                 bool
+		name, contents string
+		mark           bool
+		backup         bool
+		want           int
+		warn           bool
 	}{
-		{"empty at startup", "gst\n", "0", false, 0, false},
-		{"stamped uses time", "#100\ngst\n#300\ngst\n", "0", false, 1, false},
-		{"no mark", "gst\ngst\n", "", false, 2, true},
-		{"backup ignores active mark", "gst\ngst\n", "0", true, 2, true},
+		{"empty at startup", "gst\n", true, false, 0, false},
+		{"stamped uses time", "#100\ngst\n#300\ngst\n", true, false, 1, false},
+		{"no mark", "gst\ngst\n", false, false, 2, true},
+		{"backup ignores active mark", "gst\ngst\n", true, true, 2, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			setup(t)
@@ -686,16 +688,14 @@ func TestBashImportHistoryBoundary(t *testing.T) {
 			t.Setenv("SHTICK_HISTFILE", filepath.Join(dir, "hist"))
 			defs := writeDefs(t, dir, [4]string{"shell", "bash", "", ""}, [4]string{"alias", "gst", "", "git status"})
 			hist := os.Getenv("SHTICK_HISTFILE")
+			if tc.mark {
+				call(t, time.Unix(300, 0), "mark", "bash", hist)
+			}
 			if tc.backup {
 				hist += ".backup"
 			}
 			if err := os.WriteFile(hist, []byte(tc.contents), 0o600); err != nil {
 				t.Fatal(err)
-			}
-			if tc.mark != "" {
-				if err := os.WriteFile(filepath.Join(dir, "bash-history.mark"), []byte(tc.mark), 0o600); err != nil {
-					t.Fatal(err)
-				}
 			}
 			call(t, time.Unix(300, 0), "hook", "--defs", defs, "--", "gst")
 			out, stderr, code := call(t, time.Unix(400, 0), "import", "--defs", defs, "--histfile", hist)
@@ -703,5 +703,66 @@ func TestBashImportHistoryBoundary(t *testing.T) {
 				t.Errorf("import: %d %q %q", code, out, stderr)
 			}
 		})
+	}
+}
+
+func TestIndependentShellUsageAndImports(t *testing.T) {
+	zsh := setup(t)
+	bash := writeDefs(t, t.TempDir(), [4]string{"shell", "bash", "", ""}, [4]string{"alias", "gst", "", "git stash"})
+	hist := filepath.Join(t.TempDir(), "hist")
+	if err := os.WriteFile(hist, []byte("#200\ngst\n#300\ngit stash\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// A zsh hook at 100 must not cut off the Bash entry at 200 or appear in its report.
+	call(t, time.Unix(100, 0), "hook", "--defs", zsh, "--", "git status")
+	call(t, time.Unix(300, 0), "mark", "bash", hist)
+	call(t, time.Unix(300, 0), "hook", "--defs", bash, "--", "git stash", "private-argument")
+	out, stderr, code := call(t, time.Unix(400, 0), "import", "--defs", bash, "--histfile", hist)
+	if code != 0 || !strings.Contains(out, "imported 1 events from 1 history entries") {
+		t.Fatalf("import: %d %q %q", code, out, stderr)
+	}
+	for file, want := range map[string]string{zsh: "gst alias 1 0 git status", bash: "gst alias 1 1 git stash"} {
+		out, stderr, code = call(t, time.Unix(400, 0), "missed", "--defs", file)
+		if code != 0 || !strings.Contains(strings.Join(strings.Fields(out), " "), want) {
+			t.Errorf("wanted %q, got %q %q", want, out, stderr)
+		}
+	}
+	data, err := os.ReadFile(filepath.Join(os.Getenv("SHTICK_DATA_DIR"), "v2", "live.tsv"))
+	if err != nil || string(data) != "100\tzsh\tmissed\talias\tgst\n300\tbash\tmissed\talias\tgst\n" {
+		t.Fatalf("live log: %q, %v", data, err)
+	}
+}
+
+func TestShadowedFunction(t *testing.T) {
+	setup(t)
+	for _, tc := range []struct{ shell, name, source string }{
+		{"zsh", "gst", ""}, {"bash", "gst", ""}, {"pwsh", "GST", ""}, {"pwsh", "GST", "builtin"},
+	} {
+		file := writeDefs(t, t.TempDir(), [4]string{"shell", tc.shell, "", ""},
+			[4]string{"alias", tc.name, tc.source, "git stash"},
+			[4]string{"function", "gst", "", "git status"})
+		_, stderr, _ := call(t, time.Now(), "hook", "--defs", file, "--", "git status")
+		if stderr != "" {
+			t.Errorf("%+v: recommended a hidden function: %q", tc, stderr)
+		}
+		out, _, _ := call(t, time.Now(), "defs", "--defs", file)
+		if !strings.Contains(strings.Join(strings.Fields(out), " "), "gst function no") {
+			t.Errorf("%+v: %q", tc, out)
+		}
+	}
+}
+
+func TestEmptyImportIsRemembered(t *testing.T) {
+	defs := setup(t)
+	file := filepath.Join(t.TempDir(), "hist")
+	if err := os.WriteFile(file, []byte("unrelated\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"import", "--defs", defs, "--histfile", file}
+	if out, stderr, code := call(t, time.Now(), args...); code != 0 || !strings.Contains(out, "imported 0 events") {
+		t.Fatal(out, stderr)
+	}
+	if _, stderr, code := call(t, time.Now(), args...); code == 0 || !strings.Contains(stderr, "already imported") {
+		t.Fatal(stderr)
 	}
 }
