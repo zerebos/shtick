@@ -8,21 +8,24 @@ shtick: gco = git checkout
 ```
 
 ```
-$ shtick report
+$ shtick report --since 7d
+Last 7d | 519 dated events | 8 undated events excluded
 Most used
-NAME  KIND      USES  LAST USED
-gst   alias     412   2m ago
-mkcd  function  37    3d ago
+NAME  KIND      USES  MISSED  ADOPTION  LAST USED
+gst   alias     412   0       100%      2m ago
+mkcd  function  37    0       -         3d ago
+gco   function  12    58      17%       3h ago
 
-Never used
-NAME   KIND      DEFINITION
-gsta   alias     git stash apply
-dps    function  { docker ps --format 'table {{.Names}}' }
+Unused in this period
+NAME  KIND   DEFINITION
+gsta  alias  git stash apply
 
 Typed the long way
-NAME  KIND      MISSED  USES  YOU TYPED
-gco   function  58      12    { git checkout "$@" }
+NAME  KIND      MISSED  USES  ADOPTION  YOU TYPED
+gco   function  58      12    17%       { git checkout "$@" }
 ```
+
+Here, you used `gco` on 12 of 70 opportunities. Practicing it would have saved typing `git checkout` 58 times in a week.
 
 ## Why
 
@@ -76,16 +79,30 @@ Open a new terminal after upgrading and run `shtick import` once in each shell. 
 
 | command | does |
 | --- | --- |
-| `shtick report` | most used, never used, and typed the long way |
-| `shtick top [-n N]` | most used aliases and functions |
-| `shtick unused` | defined but never used |
-| `shtick missed [-n N]` | times you typed the long form |
+| `shtick report [-n N] [--since WHEN]` | most used, unused, and typed the long way |
+| `shtick top [-n N] [--since WHEN]` | most used shortcuts and their adoption rates |
+| `shtick unused [--since WHEN]` | shortcuts with no recorded uses in the period |
+| `shtick missed [-n N] [--since WHEN]` | times you typed the long form and adoption rates |
 | `shtick suggest [--min N]` | commands you type often that have no shortcut, with a proposed name |
 | `shtick import [--force]` | one-time backfill from `$HISTFILE` (zsh or bash format) |
 | `shtick defs [--skipped]` | what shtick tracks, whether it can nudge, and what it skips |
 | `shtick init zsh\|bash\|pwsh` | print the shell plugin |
 
 Run these from your shell with the plugin loaded so they see the current shell's aliases and functions. Reports count each shell separately. Redefining a shortcut with the same name and kind keeps its previous counts.
+
+### Reading the reports
+
+**Adoption** is `uses / (uses + misses)`. Each miss is a matching long form, even with reminders muted. The two counts show the sample behind each percentage. A dash means shtick cannot reliably detect misses for the current definition, as with global aliases or functions that use positional parameters. Check `shtick defs` for nudge eligibility.
+
+```sh
+shtick missed --since 7d -n 5
+shtick top --since 24h
+shtick unused --since 2026-03-01
+```
+
+Use `--since` with an interval such as `90m`, `24h`, `7d`, or `2w`, or a local date in `YYYY-MM-DD` format. A day is 24 hours. A date starts at local midnight. Both include the start and run through the current second.
+
+Without a filter, reports include all available history. With a filter, the first line counts uses and misses for current definitions before applying `-n` and shows how many undated events were excluded. Plain shell histories and PSReadLine have no timestamps. An unused shortcut in a filtered report has no recorded uses during that period, even if you used it earlier.
 
 ## What gets nudged
 

@@ -23,11 +23,30 @@ type Row struct {
 	LastUsed   int64
 	Missed     int
 	LastMissed int64
+	CanNudge   bool
+}
+
+// Adoption is the fraction of observed opportunities taken. A shortcut
+// whose long form cannot be detected has no measurable adoption rate.
+func (r Row) Adoption() (float64, bool) {
+	total := r.Uses + r.Missed
+	if !r.CanNudge || total == 0 {
+		return 0, false
+	}
+	return float64(r.Uses) / float64(total), true
+}
+
+// Result holds counts across the current shell's definitions.
+type Result struct {
+	Rows    []Row
+	Events  int // uses and misses for current definitions before any row limit
+	Undated int // excluded when filtering by time
 }
 
 // Build joins the log with the current definitions. Names that no longer exist
 // are dropped.
-func Build(set *defs.Set, recs []store.Record) []Row {
+func Build(set *defs.Set, recs []store.Record, window *Window) Result {
+	var result Result
 	type identity struct {
 		kind defs.Kind
 		name string
@@ -38,9 +57,13 @@ func Build(set *defs.Set, recs []store.Record) []Row {
 		}
 		return identity{k, name}
 	}
-	rows := map[identity]*Row{}
-	for _, d := range set.All() {
-		rows[key(d.Kind, d.Name)] = &Row{Def: d}
+	all := set.All() // sorted by name and kind
+	result.Rows = make([]Row, len(all))
+	rows := make(map[identity]*Row, len(all))
+	m := match.New(set)
+	for i, d := range all {
+		result.Rows[i] = Row{Def: d, CanNudge: m.CanNudge(d)}
+		rows[key(d.Kind, d.Name)] = &result.Rows[i]
 	}
 	for _, r := range recs {
 		if r.Shell != set.Shell {
@@ -49,6 +72,15 @@ func Build(set *defs.Set, recs []store.Record) []Row {
 		row := rows[key(r.Kind, r.Name)]
 		if row == nil {
 			continue
+		}
+		if window != nil {
+			if r.Time == 0 {
+				result.Undated++
+				continue
+			}
+			if r.Time < window.Start || r.Time > window.End {
+				continue
+			}
 		}
 		switch r.Outcome {
 		case match.Missed:
@@ -59,17 +91,10 @@ func Build(set *defs.Set, recs []store.Record) []Row {
 			row.LastUsed = max(row.LastUsed, r.Time)
 		}
 	}
-	out := make([]Row, 0, len(rows))
-	for _, r := range rows {
-		out = append(out, *r)
+	for _, r := range result.Rows {
+		result.Events += r.Uses + r.Missed
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Def.Name == out[j].Def.Name {
-			return out[i].Def.Kind < out[j].Def.Kind
-		}
-		return out[i].Def.Name < out[j].Def.Name
-	})
-	return out
+	return result
 }
 
 // Top returns used rows, most used first.
@@ -132,8 +157,9 @@ func limit(rows []Row, n int) []Row {
 
 // Printer writes tables.
 type Printer struct {
-	W   io.Writer
-	Now time.Time
+	W      io.Writer
+	Now    time.Time
+	Window *Window
 }
 
 func (p Printer) tab() *tabwriter.Writer {
@@ -160,16 +186,50 @@ func (p Printer) When(ts int64) string {
 	}
 }
 
+// Sample describes the events used for the entire report, before ranking.
+func (p Printer) Sample(result Result) {
+	if p.Window == nil {
+		return
+	}
+	fmt.Fprintf(p.W, "%s | %d dated %s | %d undated %s excluded\n",
+		p.Window.Label, result.Events, eventWord(result.Events), result.Undated, eventWord(result.Undated))
+}
+
+func eventWord(n int) string {
+	if n == 1 {
+		return "event"
+	}
+	return "events"
+}
+
+func adoption(r Row) string {
+	rate, ok := r.Adoption()
+	switch {
+	case !ok:
+		return "-"
+	case rate > 0 && rate < 0.01:
+		return "<1%"
+	case rate > 0.99 && rate < 1:
+		return ">99%"
+	default:
+		return fmt.Sprintf("%.0f%%", rate*100)
+	}
+}
+
 // Top prints the most used table.
 func (p Printer) Top(rows []Row) {
 	if len(rows) == 0 {
-		fmt.Fprintln(p.W, "nothing recorded yet")
+		if p.Window != nil {
+			fmt.Fprintln(p.W, "no shortcut uses in this period")
+		} else {
+			fmt.Fprintln(p.W, "no shortcut uses recorded yet")
+		}
 		return
 	}
 	w := p.tab()
-	fmt.Fprintln(w, "NAME\tKIND\tUSES\tLAST USED")
+	fmt.Fprintln(w, "NAME\tKIND\tUSES\tMISSED\tADOPTION\tLAST USED")
 	for _, r := range rows {
-		fmt.Fprintf(w, "%s\t%s\t%d\t%s\n", r.Def.Name, r.Def.Kind, r.Uses, p.When(r.LastUsed))
+		fmt.Fprintf(w, "%s\t%s\t%d\t%d\t%s\t%s\n", r.Def.Name, r.Def.Kind, r.Uses, r.Missed, adoption(r), p.When(r.LastUsed))
 	}
 	w.Flush()
 }
@@ -195,9 +255,9 @@ func (p Printer) Missed(rows []Row) {
 		return
 	}
 	w := p.tab()
-	fmt.Fprintln(w, "NAME\tKIND\tMISSED\tUSES\tYOU TYPED")
+	fmt.Fprintln(w, "NAME\tKIND\tMISSED\tUSES\tADOPTION\tYOU TYPED")
 	for _, r := range rows {
-		fmt.Fprintf(w, "%s\t%s\t%d\t%d\t%s\n", r.Def.Name, r.Def.Kind, r.Missed, r.Uses, Summary(r.Def, 48))
+		fmt.Fprintf(w, "%s\t%s\t%d\t%d\t%s\t%s\n", r.Def.Name, r.Def.Kind, r.Missed, r.Uses, adoption(r), Summary(r.Def, 48))
 	}
 	w.Flush()
 }
@@ -209,7 +269,7 @@ func (p Printer) Defs(set *defs.Set, skipped bool) {
 	m := match.New(set)
 	for _, d := range set.All() {
 		nudge := "yes"
-		if m.Shadowed(d) || !match.Nudgeable(d) {
+		if !m.CanNudge(d) {
 			nudge = "no"
 		}
 		if d.Kind == defs.Global {

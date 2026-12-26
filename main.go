@@ -38,9 +38,9 @@ var version = "0.1.0-dev"
 const usage = `shtick tracks your zsh, bash, and PowerShell aliases and functions.
 
 usage:
-  shtick report            top used, never used, and missed
+  shtick report [-n N]     usage, adoption rates, and missed shortcuts
   shtick top [-n N]        most used aliases and functions
-  shtick unused            defined but never used
+  shtick unused            shortcuts with no recorded uses
   shtick missed [-n N]     times you typed the long form
   shtick suggest           frequent commands with no alias or function
   shtick import [--force]  backfill usage from your shell history
@@ -49,6 +49,9 @@ usage:
   shtick init pwsh         print the PowerShell plugin, for
                            Invoke-Expression (& shtick init pwsh | Out-String)
   shtick version
+
+report, top, unused and missed accept --since 7d, 24h, 2w or YYYY-MM-DD.
+Dated reports exclude undated history. Adoption is uses / (uses + misses).
 
 Run reports through the plugin's shtick function so they see this shell's
 aliases and functions. Data stays in ~/.local/share/shtick.
@@ -85,14 +88,8 @@ func run(args []string, stdout, stderr io.Writer, now time.Time) int {
 	case "hook":
 		e.hook(rest)
 		return 0 // never fail the shell
-	case "report":
-		err = e.report(rest)
-	case "top":
-		err = e.top(rest)
-	case "unused":
-		err = e.unused(rest)
-	case "missed":
-		err = e.missed(rest)
+	case "report", "top", "unused", "missed":
+		err = e.report(cmd, rest)
 	case "suggest":
 		err = e.suggest(rest)
 	case "import":
@@ -310,83 +307,70 @@ func (e env) debug(err error) {
 	}
 }
 
-func (e env) rows(defsFile string) ([]report.Row, error) {
+func (e env) printer() report.Printer { return report.Printer{W: e.out, Now: e.now} }
+
+func (e env) report(cmd string, args []string) error {
+	fs := e.flags(cmd)
+	defsFile := fs.String("defs", "", "definitions dump")
+	var n int
+	switch cmd {
+	case "report":
+		fs.IntVar(&n, "n", 10, "rows in the top and missed sections, 0 for all")
+	case "top", "missed":
+		fs.IntVar(&n, "n", 20, "rows to show, 0 for all")
+	}
+	var since *string
+	fs.Func("since", "only dated events in the last 24h, 7d, 2w or since YYYY-MM-DD (local)", func(value string) error {
+		since = &value // distinguish an explicit empty value from all time
+		return nil
+	})
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return fmt.Errorf("unexpected argument %q", fs.Arg(0))
+	}
+
+	p := e.printer()
+	if since != nil {
+		window, err := report.Since(*since, e.now)
+		if err != nil {
+			return fmt.Errorf("--since %q: %w", *since, err)
+		}
+		p.Window = window
+	}
+
 	e.paths.PruneDefs()
-	set, err := e.loadDefs(defsFile)
+	set, err := e.loadDefs(*defsFile)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	recs, err := e.paths.Read(set.Shell)
 	if err != nil {
-		return nil, err
-	}
-	return report.Build(set, recs), nil
-}
-
-func (e env) printer() report.Printer { return report.Printer{W: e.out, Now: e.now} }
-
-func (e env) report(args []string) error {
-	fs := e.flags("report")
-	defsFile := fs.String("defs", "", "definitions dump")
-	n := fs.Int("n", 10, "rows in the top and missed sections")
-	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	rows, err := e.rows(*defsFile)
-	if err != nil {
-		return err
+	result := report.Build(set, recs, p.Window)
+	p.Sample(result)
+	rows := result.Rows
+	switch cmd {
+	case "top":
+		p.Top(report.Top(rows, n))
+	case "unused":
+		p.Unused(report.Unused(rows))
+	case "missed":
+		p.Missed(report.MissedRows(rows, n))
+	case "report":
+		fmt.Fprintln(e.out, "Most used")
+		p.Top(report.Top(rows, n))
+		if p.Window == nil {
+			fmt.Fprintln(e.out, "\nNever used")
+		} else {
+			fmt.Fprintln(e.out, "\nUnused in this period")
+		}
+		p.Unused(report.Unused(rows))
+		fmt.Fprintln(e.out, "\nTyped the long way")
+		p.Missed(report.MissedRows(rows, n))
 	}
-	p := e.printer()
-	fmt.Fprintln(e.out, "Most used")
-	p.Top(report.Top(rows, *n))
-	fmt.Fprintln(e.out, "\nNever used")
-	p.Unused(report.Unused(rows))
-	fmt.Fprintln(e.out, "\nTyped the long way")
-	p.Missed(report.MissedRows(rows, *n))
-	return nil
-}
-
-func (e env) top(args []string) error {
-	fs := e.flags("top")
-	defsFile := fs.String("defs", "", "definitions dump")
-	n := fs.Int("n", 20, "rows to show, 0 for all")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	rows, err := e.rows(*defsFile)
-	if err != nil {
-		return err
-	}
-	e.printer().Top(report.Top(rows, *n))
-	return nil
-}
-
-func (e env) unused(args []string) error {
-	fs := e.flags("unused")
-	defsFile := fs.String("defs", "", "definitions dump")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	rows, err := e.rows(*defsFile)
-	if err != nil {
-		return err
-	}
-	e.printer().Unused(report.Unused(rows))
-	return nil
-}
-
-func (e env) missed(args []string) error {
-	fs := e.flags("missed")
-	defsFile := fs.String("defs", "", "definitions dump")
-	n := fs.Int("n", 20, "rows to show, 0 for all")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	rows, err := e.rows(*defsFile)
-	if err != nil {
-		return err
-	}
-	e.printer().Missed(report.MissedRows(rows, *n))
 	return nil
 }
 

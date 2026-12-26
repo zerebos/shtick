@@ -120,10 +120,10 @@ The original log omitted the shell on live records and the definition kind on mi
 
 | command | does |
 | --- | --- |
-| `shtick report` | top used, never used, and missed sections |
-| `shtick top [-n N]` | most used aliases and functions |
-| `shtick unused` | defined but never used |
-| `shtick missed` | times you typed the long form |
+| `shtick report [-n N] [--since WHEN]` | top used, unused, and missed sections |
+| `shtick top [-n N] [--since WHEN]` | most used aliases and functions |
+| `shtick unused [--since WHEN]` | no recorded uses in the period |
+| `shtick missed [-n N] [--since WHEN]` | times you typed the long form |
 | `shtick suggest` | long commands from history you type often with no alias or function |
 | `shtick import` | one-time backfill from `$HISTFILE` |
 | `shtick defs` | list what shtick is tracking and why something is skipped |
@@ -131,6 +131,14 @@ The original log omitted the shell on live records and the definition kind on mi
 | `shtick mark` | internal, called on plugin startup |
 
 Reports join on shell, kind, and name, folding name case in PowerShell. Renamed and deleted shortcuts drop out. Redefining a shortcut under the same name and kind retains its counts.
+
+### Adoption and time windows
+
+The four usage commands share one aggregation. With `--since`, it includes only timestamps between the cutoff and the report clock, inclusive at Unix-second resolution. Relative days and weeks are fixed intervals of 24 and 168 hours. A calendar date starts at midnight in the clock's local time zone. The header counts uses plus misses for current definitions before sorting and limiting, and separately counts matching records with timestamp zero. All-time reports include those undated events.
+
+A row's adoption rate is `uses / (uses + misses)` in that sample. The matcher decides whether the current shortcut can produce a nudge, just as it does for `defs`. A rate is undefined for an empty sample or an ineligible definition. The tables reserve 0% and 100% for exact endpoints. Very small nonzero rates and nearly complete rates display as `<1%` and `>99%`. A definition change can affect eligibility even when counts carry over.
+
+Filtering happens during reporting. It leaves stored data, hook behavior, and history import boundaries unchanged.
 
 ### Import
 

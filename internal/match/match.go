@@ -222,6 +222,11 @@ func Nudgeable(d defs.Def) bool {
 	return ok && firstToken(d.Value) == t.cmds[0].Words[0].Text
 }
 
+// CanNudge also checks whether a shortcut is reachable in this shell.
+func (m *Matcher) CanNudge(d defs.Def) bool {
+	return !m.Shadowed(d) && Nudgeable(d)
+}
+
 // Line returns the events for one typed line.
 func (m *Matcher) Line(line string) []Event {
 	events, _ := m.Match(m.sh.Split(line))
