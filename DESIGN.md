@@ -1,6 +1,6 @@
 # shtick design
 
-shtick tracks which of your zsh and bash aliases and functions you actually use, nudges you when you type the long form of one, and reports what you use most, what you never touch, and what you keep typing by hand.
+shtick tracks which of your zsh, bash, and PowerShell aliases and functions you actually use, nudges you when you type the long form of one, and reports what you use most, what you never touch, and what you keep typing by hand.
 
 ## Goals
 
@@ -48,7 +48,7 @@ zsh and bash carry hundreds of framework and completion functions. Defaults skip
 The line is split on `|`, `||`, `&&`, `;`, `&`, and newlines (quote, `$( )`, and backtick aware) into simple commands. Multi-command templates compare the operators inside each matched span, treating a newline as a semicolon and preserving operators across continued lines. Leading `VAR=value` words and precommand modifiers (`noglob`, `nocorrect`, `command`, `builtin`, `exec`, `time`, `sudo`, `doas`) are skipped.
 
 - **Alias use:** the command word is an alias. Global aliases count anywhere in the line.
-- **Function use:** the command word is a tracked function.
+- **Function use:** the command word is a tracked function. An alias of the same name takes precedence. A hidden function is ineligible for nudges, including when a skipped PowerShell alias hides it.
 - **Missed alias:** the command's words start with an alias's value and the alias name is shorter. Longest value wins.
 - **Missed function:** the function body (as zsh reformats it) is a plain template. Each body line is a statement. If the last statement ends in `"$@"`, `$@`, `$*`, or `"$*"`, the typed statements must match the body with the last one as a prefix; otherwise they must match exactly. Bodies with positional parameters (`$1`) or control flow are skipped in v1.
 
@@ -82,18 +82,39 @@ The plugin (`shell/shtick.plugin.ps1`) follows the same shape, with these differ
 - **Dump.** The shell record is `shell\0pwsh\0\0\0`. It tells the binary to fold case, skip PowerShell built-ins, and read PSReadLine history, which is always PSReadLine whatever the file is called. The wrapper also sets `SHTICK_SHELL=pwsh`. As in bash, the signature is every alias name and target plus every function name and body, so redefining one at the prompt refreshes the dump. The plugin marks aliases and functions from `InitialSessionState.CreateDefault()` as `builtin`. Function sources are `ScriptBlock.File`, or the module's path, matched against `DefaultPwshIgnoreSources` with backslashes turned into forward slashes.
 - **Parsing.** `shparse.SplitPwsh` covers PowerShell quoting: backtick escapes and line continuations, `''` and `""` doubling, smart quotes, groups like `( )`, `$( )`, `@( )`, `{ }` and `@{ }` kept as single words, and `#` and `<# #>` comments. `StripPwsh` drops the `&` and `.` operators, `sudo`, and `$x =` assignments. Command names match case-insensitively; arguments don't.
 - **Templates.** A trailing `@args` or `$args` makes a template a prefix match, and any other use of `$args`, `$input`, `$_`, `$PSBoundParameters` or `$MyInvocation` disqualifies it. So do keywords, `param(...)`, attributes like `[CmdletBinding()]`, and statements that start with `$`, `(` or `@`.
-- **History.** PSReadLine's file has no timestamps. The first time the plugin loads, it writes the history file's length to `$state/pwsh-history.mark`, and `import` reads only the bytes before that mark. Imported records get the source `history-pwsh`, and bash imports get `history-bash`, so importing one shell's history neither blocks nor replaces another's. zsh keeps plain `history` for existing logs.
+- **History.** PSReadLine records no timestamps. The plugin passes its history path to the same startup command as zsh and bash.
 - **Suggest.** It prints `function name { cmd @args }` instead of an alias, because PowerShell aliases can't take arguments.
 
 ## Storage
 
-`$XDG_DATA_HOME/shtick` (default `~/.local/share/shtick`):
+The store owns the files below. `$data` defaults to `$XDG_DATA_HOME/shtick` or `~/.local/share/shtick`. `$state` defaults to `$XDG_STATE_HOME/shtick` or `~/.local/state/shtick`. The [configuration table](README.md#configuration) lists overrides and Windows defaults.
 
-- `usage.tsv`: `unix_ts  kind  name  source`, kind is `alias`, `function`, or `missed`, source is `hook`, `history` (zsh), or `history-<shell>`. Imported entries without a timestamp have `unix_ts` 0. Appended with O_APPEND; lines stay well under PIPE_BUF.
+| File | Writer | Purpose |
+| --- | --- | --- |
+| `$data/v2/live.tsv` | Hook | One append per line with matches, shared by concurrent sessions |
+| `$data/v2/history-{zsh,bash,pwsh}.tsv` | Import | One replaceable snapshot per history format, including empty imports |
+| `$data/v2/starts/<shell>/<path-hash>.mark` | Plugin startup | Initial Unix time and byte length for one history file |
+| `$state/defs/<pid>.defs` | Shell plugin | Current definitions and sources for this session |
+| `$data/usage.tsv` | Older versions only | Original four-column log, preserved in place |
 
-`$XDG_STATE_HOME/shtick` (default `~/.local/state/shtick`):
+Both kinds of TSV use five tab-separated fields per event. The filename identifies live or imported data.
 
-- `defs/<pid>.defs`: per shell definition dumps. bash also keeps `<pid>.defs.tmp` and `<pid>.defs.line` scratch files; all three are pruned with the shell.
+```text
+unix_seconds    shell    outcome    kind        name
+1700000000      zsh      used       alias       gst
+1700000001      bash     missed     function    gco
+0               pwsh     used       alias       k
+```
+
+The heading is illustrative. Files have no header. Zero denotes an unknown history timestamp. A global alias has kind `global`. The matcher supplies the outcome and definition kind independently. Command lines, argument values, and definition bodies stay out of these records.
+
+A hook writes one buffer using `O_APPEND` and never scans the log. Reports read the current shell's records from the live log and its import snapshot. Each import stages a private file in the destination directory and checks the write, flush, and close before publishing. An ordinary import creates a hard link so only one concurrent first import succeeds. A forced import renames the staged file over that shell's previous snapshot. Concurrent forced imports for the same shell leave the last published snapshot. The live file is never replaced. This assumes a local filesystem with hard links and same-directory replacement.
+
+Bash also uses `<pid>.defs.tmp` and `<pid>.defs.line` in the definitions directory. The latter can hold the latest command line. The exit hook and dead-session cleanup remove scratch files. Treat the state directory as private.
+
+### Upgrade from the original log
+
+The original log omitted the shell on live records and the definition kind on misses. Those fields cannot reliably be reconstructed. The new reader ignores the original log and old size marks. After updating, open a new shell and run `shtick import` once in each shell you use. This rebuilds a snapshot from available history using current definitions. Commands missing from history cannot be recovered that way. The old file stays untouched.
 
 ## Commands
 
@@ -106,25 +127,33 @@ The plugin (`shell/shtick.plugin.ps1`) follows the same shape, with these differ
 | `shtick suggest` | long commands from history you type often with no alias or function |
 | `shtick import` | one-time backfill from `$HISTFILE` |
 | `shtick defs` | list what shtick is tracking and why something is skipped |
-| `shtick hook` | internal, called from preexec |
+| `shtick hook` | internal, called before a command runs |
+| `shtick mark` | internal, called on plugin startup |
 
-Reports only count names that exist in the current shell's definitions, so a renamed or deleted alias drops out.
+Reports join on shell, kind, and name, folding name case in PowerShell. Renamed and deleted shortcuts drop out. Redefining a shortcut under the same name and kind retains its counts.
 
 ### Import
 
-Parses zsh history (extended `: ts:dur;cmd` or plain, with backslash continuations and zsh metafied bytes) or bash history (with or without `#ts` lines). Timestamped entries must predate the first hook event. For plain bash history, the plugin saves the initial file length in `$state/bash-history.mark` before prompt hooks append commands. Import reads up to that offset. If the mark is missing, exceeds the file size, or belongs to the active history while importing a separate backup, import reads the whole file and warns about possible overlap with live events. Each shell imports once (`--force` replaces an earlier import).
+At shell startup, `shtick mark` saves the start time and size of the history file. The key uses the shell and a SHA-256 digest of the absolute path, lowercased on Windows. Startup reads file metadata only. A new session cannot overwrite the first mark. Each path gets an independent cutoff, while imports replace one snapshot per shell.
+
+Timestamped bash and extended zsh entries must predate the start time. For direct hooks or older plugins with no marks for that shell, the fallback is the earliest live event from that shell. An unmarked backup does not inherit a different marked file's cutoff.
+
+Plain zsh, plain bash, and PSReadLine history use the initial byte length. If a size is missing or exceeds the current length, the importer warns about possible overlap and reads the full file. A file rewritten in place can invalidate a byte offset even if the new file is longer. Use a pre-tracking backup in that case.
 
 ### Suggest
 
 Scans history, counts the first two to three words of each simple command that no alias or function covers, and prints candidates above a threshold with a proposed name (initials, checked against existing aliases, functions, and `$PATH`).
 
+## Hook benchmarks
+
+Run the benchmarks on the same machine when comparing revisions.
+
+```sh
+go test -run '^$' -bench '^BenchmarkHook' -count=3 .
+```
+
+`BenchmarkHook` measures an in-process call with 120 and 600 definitions. Each dump contains equal numbers of aliases and functions sharing common first words. The unmatched, used, and missed cases include reading the dump, matching, and appending when appropriate. `BenchmarkHookProcess` measures a missed shortcut with 120 definitions, including executable startup. Neither benchmark includes shell-side dump generation. Both use temporary data directories.
+
 ## Why Go
 
-Matches his other CLIs (Ferry, scute, mmtool). A static binary starts in about a millisecond, which matters for a hook that runs on every command, and a single binary is easy to ship through Homebrew and `go install`. Standard library only (no Cobra) to keep the hook path lean and the module dependency free.
-
-## Later
-
-- fish (`fish_preexec`, abbreviations)
-- `--json` output, a Bubbletea view
-- log compaction
-- functions with positional parameters (`$1`) as templates
+A single binary ships with `go install`. The standard library covers parsing, storage, and reporting without a service or external dependencies. See [ROADMAP.md](ROADMAP.md) for proposed features.

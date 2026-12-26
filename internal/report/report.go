@@ -28,24 +28,33 @@ type Row struct {
 // Build joins the log with the current definitions. Names that no longer exist
 // are dropped.
 func Build(set *defs.Set, recs []store.Record) []Row {
-	rows := map[string]*Row{}
-	key := func(k defs.Kind, n string) string { return string(k) + "\x00" + n }
+	type identity struct {
+		kind defs.Kind
+		name string
+	}
+	key := func(k defs.Kind, name string) identity {
+		if set.Shell.CaseInsensitive() {
+			name = strings.ToLower(name)
+		}
+		return identity{k, name}
+	}
+	rows := map[identity]*Row{}
 	for _, d := range set.All() {
 		rows[key(d.Kind, d.Name)] = &Row{Def: d}
 	}
 	for _, r := range recs {
-		if r.Kind == "missed" {
-			// missed records name an alias or function; try both
-			for _, k := range []defs.Kind{defs.Alias, defs.Function} {
-				if row, ok := rows[key(k, r.Name)]; ok {
-					row.Missed++
-					row.LastMissed = max(row.LastMissed, r.Time)
-					break
-				}
-			}
+		if r.Shell != set.Shell {
 			continue
 		}
-		if row, ok := rows[key(defs.Kind(r.Kind), r.Name)]; ok {
+		row := rows[key(r.Kind, r.Name)]
+		if row == nil {
+			continue
+		}
+		switch r.Outcome {
+		case match.Missed:
+			row.Missed++
+			row.LastMissed = max(row.LastMissed, r.Time)
+		case match.Used:
 			row.Uses++
 			row.LastUsed = max(row.LastUsed, r.Time)
 		}
@@ -54,7 +63,12 @@ func Build(set *defs.Set, recs []store.Record) []Row {
 	for _, r := range rows {
 		out = append(out, *r)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Def.Name < out[j].Def.Name })
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Def.Name == out[j].Def.Name {
+			return out[i].Def.Kind < out[j].Def.Kind
+		}
+		return out[i].Def.Name < out[j].Def.Name
+	})
 	return out
 }
 
@@ -192,9 +206,10 @@ func (p Printer) Missed(rows []Row) {
 func (p Printer) Defs(set *defs.Set, skipped bool) {
 	w := p.tab()
 	fmt.Fprintln(w, "NAME\tKIND\tNUDGE\tSOURCE")
+	m := match.New(set)
 	for _, d := range set.All() {
 		nudge := "yes"
-		if !match.Nudgeable(d) {
+		if m.Shadowed(d) || !match.Nudgeable(d) {
 			nudge = "no"
 		}
 		if d.Kind == defs.Global {

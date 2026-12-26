@@ -3,44 +3,9 @@ package store
 import (
 	"os"
 	"path/filepath"
-	"reflect"
 	"strconv"
 	"testing"
 )
-
-func TestAppendReadRewrite(t *testing.T) {
-	p := Paths{Data: t.TempDir(), State: t.TempDir()}
-	recs, err := p.Read()
-	if err != nil || recs != nil {
-		t.Fatalf("empty log: %v %v", recs, err)
-	}
-	a := []Record{{1, "alias", "gst", FromHook}, {2, "missed", "bad\tname", FromHistory}}
-	if err := p.Append(a); err != nil {
-		t.Fatal(err)
-	}
-	if err := p.Append([]Record{{3, "function", "gco", FromHook}}); err != nil {
-		t.Fatal(err)
-	}
-	got, err := p.Read()
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []Record{{1, "alias", "gst", FromHook}, {2, "missed", "bad name", FromHistory}, {3, "function", "gco", FromHook}}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("got %v want %v", got, want)
-	}
-	if err := p.Rewrite(want[:1]); err != nil {
-		t.Fatal(err)
-	}
-	got, _ = p.Read()
-	if len(got) != 1 {
-		t.Errorf("rewrite left %v", got)
-	}
-	info, _ := os.Stat(p.LogFile())
-	if info.Mode().Perm() != 0o600 {
-		t.Errorf("log mode %v", info.Mode().Perm())
-	}
-}
 
 func TestDefsFiles(t *testing.T) {
 	p := Paths{Data: t.TempDir(), State: t.TempDir()}

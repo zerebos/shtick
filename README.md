@@ -66,6 +66,12 @@ Open a new shell. To count what you did before installing:
 shtick import
 ```
 
+### Upgrading from `usage.tsv`
+
+New versions keep live usage and history imports under `$SHTICK_DATA_DIR/v2/`. The original `usage.tsv` stays in place as a backup. Reports start fresh because the old records lack enough information to assign each event to a shell and shortcut kind.
+
+Open a new terminal after upgrading and run `shtick import` once in each shell. This rebuilds counts from the history still available, using your current definitions. `shtick import --force` replaces only the selected shell's history snapshot. Live counts and other shells' imports stay intact.
+
 ## Commands
 
 | command | does |
@@ -79,7 +85,7 @@ shtick import
 | `shtick defs [--skipped]` | what shtick tracks, whether it can nudge, and what it skips |
 | `shtick init zsh\|bash\|pwsh` | print the shell plugin |
 
-Run these from your shell with the plugin loaded so they see the current shell's aliases and functions.
+Run these from your shell with the plugin loaded so they see the current shell's aliases and functions. Reports count each shell separately. Redefining a shortcut with the same name and kind keeps its previous counts.
 
 ## What gets nudged
 
@@ -119,7 +125,9 @@ bash has no hook that sees the line you typed before aliases expand, so the bash
 
 ## Privacy
 
-Everything stays on your machine. The usage log records a timestamp and the name of the alias or function you used or missed, never the command line or its arguments. `shtick suggest` and `shtick import` read your history file when you run them and store nothing extra.
+Everything stays on your machine. Usage files record the time, shell, use or miss, shortcut kind, and name. They never contain the command line or its arguments. At startup, shtick saves the tracking start time and history file size under a hash of the file path. Only `suggest` and `import` read the history file's contents.
+
+Keep the state directory private. It contains shell definitions and, for bash, a temporary copy of the latest history entry.
 
 ## How it works
 
@@ -127,7 +135,7 @@ The plugin writes this shell's aliases and functions to a small file whenever th
 
 ## Status
 
-zsh and bash. PowerShell is experimental. fish is planned.
+zsh and bash. PowerShell is experimental. fish is planned. See the [roadmap](ROADMAP.md).
 
 ## License
 

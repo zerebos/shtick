@@ -73,6 +73,15 @@ func run(args []string, stdout, stderr io.Writer, now time.Time) int {
 	cmd, rest := args[0], args[1:]
 	var err error
 	switch cmd {
+	case "mark":
+		// The plugin passes its history path when it starts, before any
+		// command can be appended. Never interrupt shell startup.
+		if len(rest) == 2 && rest[1] != "" && os.Getenv("SHTICK_DISABLE") == "" {
+			if err := e.paths.StartTracking(defs.Shell(rest[0]), rest[1], e.now.Unix()); err != nil {
+				e.debug(err)
+			}
+		}
+		return 0
 	case "hook":
 		e.hook(rest)
 		return 0 // never fail the shell
@@ -217,14 +226,12 @@ func historyFormat(file string, format history.Format) history.Format {
 	return format
 }
 
-func toRecords(events []match.Event, ts int64, src store.Source) []store.Record {
+func toRecords(events []match.Event, ts int64, shell defs.Shell) []store.Record {
 	recs := make([]store.Record, 0, len(events))
 	for _, ev := range events {
-		kind := string(ev.Def)
-		if ev.Kind == match.Missed {
-			kind = "missed"
-		}
-		recs = append(recs, store.Record{Time: ts, Kind: kind, Name: ev.Name, Source: src})
+		recs = append(recs, store.Record{
+			Time: ts, Shell: shell, Outcome: ev.Kind, Kind: ev.Def, Name: ev.Name,
+		})
 	}
 	return recs
 }
@@ -292,7 +299,7 @@ func (e env) hook(args []string) {
 			}
 		}
 	}
-	if err := e.paths.Append(toRecords(events, e.now.Unix(), store.FromHook)); err != nil {
+	if err := e.paths.Append(toRecords(events, e.now.Unix(), set.Shell)); err != nil {
 		e.debug(err)
 	}
 }
@@ -309,7 +316,7 @@ func (e env) rows(defsFile string) ([]report.Row, error) {
 	if err != nil {
 		return nil, err
 	}
-	recs, err := e.paths.Read()
+	recs, err := e.paths.Read(set.Shell)
 	if err != nil {
 		return nil, err
 	}
@@ -491,66 +498,31 @@ func (e env) importHistory(args []string) error {
 	if err != nil {
 		return err
 	}
-	// Plain bash and PSReadLine history have no timestamps. The plugin
-	// records the initial file length before any live commands are appended.
-	noTimes := format == history.Pwsh || (format == history.Bash && !history.BashStamped(data))
-	marked := false
-	if noTimes {
-		mark, ok := e.paths.HistoryMark(string(format))
-		// Don't apply the active bash history's offset to a separate backup.
-		if format == history.Bash && filepath.Clean(file) != filepath.Clean(histfile("", format)) {
-			ok = false
-		}
-		if ok && mark <= int64(len(data)) {
-			data = data[:mark]
-			marked = true
-		}
-	}
-	entries := history.ParseFormat(data, format)
-	existing, err := e.paths.Read()
+	sh := defs.Shell(format)
+	boundary, err := e.paths.HistoryBoundary(sh, file)
 	if err != nil {
 		return err
 	}
-
-	src := store.HistorySource(string(format))
-	var firstHook int64
-	imported := false
-	kept := existing[:0:0]
-	for _, r := range existing {
-		if r.Source == src {
-			imported = true
-			continue
-		}
-		kept = append(kept, r)
-		if r.Source == store.FromHook && (firstHook == 0 || r.Time < firstHook) {
-			firstHook = r.Time
+	stamped := history.Stamped(data, format)
+	if !stamped {
+		if boundary.Size >= 0 && boundary.Size <= int64(len(data)) {
+			data = data[:boundary.Size]
+		} else {
+			fmt.Fprintf(e.err, "shtick: no matching start mark for plain %s history. Importing the full file may count live commands twice\n", format)
 		}
 	}
-	if imported && !*force {
-		return errors.New("history was already imported; use --force to redo it")
-	}
-
-	if format == history.Bash && noTimes && !marked && firstHook != 0 {
-		fmt.Fprintln(e.err, "shtick: plain bash history has no matching start mark. Importing the full file may count live commands twice")
-	}
-
+	entries := history.ParseFormat(data, format)
 	m := match.New(set)
 	var recs []store.Record
 	skipped := 0
 	for _, en := range entries {
-		// entries at or after the first hook event were already recorded live
-		if !noTimes && firstHook != 0 && (en.Time == 0 || en.Time >= firstHook) {
+		if stamped && boundary.Start != 0 && (en.Time == 0 || en.Time >= boundary.Start) {
 			skipped++
 			continue
 		}
-		recs = append(recs, toRecords(m.Line(en.Line), en.Time, src)...)
+		recs = append(recs, toRecords(m.Line(en.Line), en.Time, sh)...)
 	}
-
-	if imported {
-		if err := e.paths.Rewrite(append(kept, recs...)); err != nil {
-			return err
-		}
-	} else if err := e.paths.Append(recs); err != nil {
+	if err := e.paths.Import(sh, *force, recs); err != nil {
 		return err
 	}
 	fmt.Fprintf(e.out, "imported %d events from %d history entries in %s\n", len(recs), len(entries)-skipped, file)

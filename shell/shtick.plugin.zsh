@@ -11,6 +11,7 @@ fi
 
 zmodload zsh/parameter 2>/dev/null
 autoload -Uz add-zsh-hook
+command shtick mark zsh "${HISTFILE-}" || :
 
 typeset -g _shtick_defs="${SHTICK_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/shtick}/defs/$$.defs"
 typeset -g _shtick_sig=""

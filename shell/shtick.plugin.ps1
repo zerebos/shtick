@@ -145,18 +145,14 @@ function global:shtick {
   }
 }
 
-# PSReadLine history has no timestamps, so remember how long it was when
-# shtick first loaded. shtick import reads only what came before.
+# Save the history boundary before the first command reaches PSReadLine.
 & {
+  $exit = $global:LASTEXITCODE
   try {
     $hist = _shtick_histfile
-    $mark = Join-Path $global:_shtickState 'pwsh-history.mark'
-    if ($hist -and -not (Test-Path -LiteralPath $mark)) {
-      $len = if (Test-Path -LiteralPath $hist) { (Get-Item -LiteralPath $hist).Length } else { 0 }
-      _shtick_mkdir $global:_shtickState
-      [System.IO.File]::WriteAllText($mark, "$len")
-    }
+    if ($hist) { & $global:_shtickExe mark pwsh $hist }
   } catch { _shtick_debug $_ }
+  finally { $global:LASTEXITCODE = $exit }
 }
 
 # Profiles can run before PSReadLine is imported; asking for its options
