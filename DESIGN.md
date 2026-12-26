@@ -112,7 +112,7 @@ Reports only count names that exist in the current shell's definitions, so a ren
 
 ### Import
 
-Parses zsh history (extended `: ts:dur;cmd` or plain, with backslash continuations and zsh metafied bytes) or bash history (with or without `#ts` lines). To avoid double counting, it only imports entries older than the first hook event, and only once (`--force` replaces an earlier import).
+Parses zsh history (extended `: ts:dur;cmd` or plain, with backslash continuations and zsh metafied bytes) or bash history (with or without `#ts` lines). Timestamped entries must predate the first hook event. For plain bash history, the plugin saves the initial file length in `$state/bash-history.mark` before prompt hooks append commands. Import reads up to that offset. If the mark is missing, exceeds the file size, or belongs to the active history while importing a separate backup, import reads the whole file and warns about possible overlap with live events. Each shell imports once (`--force` replaces an earlier import).
 
 ### Suggest
 

@@ -96,6 +96,7 @@ zsh and bash carry hundreds of framework and completion functions, so shtick ski
 
 bash has no hook that sees the line you typed before aliases expand, so the bash plugin reads each command back from history. That means:
 
+- For history without timestamps, the plugin saves the initial byte count of `$HISTFILE` on first load. Both `import` and `import --force` use that boundary. If you upgrade after tracking started, older live commands may already be in that file. To avoid overlap, you can import a pre-tracking backup with `shtick import --histfile PATH`.
 - Commands that never reach history aren't tracked: lines starting with a space under `HISTCONTROL=ignorespace` or `ignoreboth`, lines matching `HISTIGNORE`, and everything while `set +o history` is on.
 - Under `ignoreboth` (Ubuntu's default `.bashrc`), typing the same command twice in a row counts once, because bash drops the repeat the same way it drops a space-prefixed line. With `ignoredups` or `erasedups` alone, repeats count.
 - If [bash-preexec](https://github.com/rcaloras/bash-preexec) is loaded first, shtick uses its hooks instead of `PS0`.
