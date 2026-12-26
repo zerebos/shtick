@@ -118,7 +118,7 @@ func TestImportBashHistory(t *testing.T) {
 		t.Fatalf("import: %d %q %q", code, out, stderr)
 	}
 	out, _, _ = call(t, time.Unix(500, 0), "report", "--defs", defs)
-	for _, want := range []string{"gst   alias     1     6m ago", "gco   function  1     3m ago", "gst   alias  1       1"} {
+	for _, want := range []string{"gst   alias     1     1       50%       6m ago", "gco   function  1     0       100%      3m ago", "gst   alias  1       1"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("report missing %q:\n%s", want, out)
 		}
@@ -721,7 +721,7 @@ func TestIndependentShellUsageAndImports(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "imported 1 events from 1 history entries") {
 		t.Fatalf("import: %d %q %q", code, out, stderr)
 	}
-	for file, want := range map[string]string{zsh: "gst alias 1 0 git status", bash: "gst alias 1 1 git stash"} {
+	for file, want := range map[string]string{zsh: "gst alias 1 0 0% git status", bash: "gst alias 1 1 50% git stash"} {
 		out, stderr, code = call(t, time.Unix(400, 0), "missed", "--defs", file)
 		if code != 0 || !strings.Contains(strings.Join(strings.Fields(out), " "), want) {
 			t.Errorf("wanted %q, got %q %q", want, out, stderr)
@@ -764,5 +764,71 @@ func TestEmptyImportIsRemembered(t *testing.T) {
 	}
 	if _, stderr, code := call(t, time.Now(), args...); code == 0 || !strings.Contains(stderr, "already imported") {
 		t.Fatal(stderr)
+	}
+}
+
+func TestReportSince(t *testing.T) {
+	defs := setup(t)
+	t.Setenv("SHTICK_NUDGE", "0")
+	now := time.Date(2026, 3, 8, 0, 0, 0, 0, time.UTC)
+	start := now.Add(-7 * 24 * time.Hour).Unix()
+	// One undated use, one use just before the cutoff, one on it.
+	hist := filepath.Join(t.TempDir(), "hist")
+	data := fmt.Sprintf("gst\n: %d:0;gco main\n: %d:0;gst\n", start-1, start)
+	if err := os.WriteFile(hist, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, stderr, code := call(t, now, "import", "--defs", defs, "--histfile", hist); code != 0 {
+		t.Fatal(stderr)
+	}
+	for _, cmd := range []string{"git status", "git checkout main"} {
+		if _, stderr, code := call(t, now, "hook", "--defs", defs, "--", cmd); code != 0 || stderr != "" {
+			t.Fatal(code, stderr)
+		}
+	}
+	for _, tc := range []struct {
+		cmd    string
+		args   []string
+		want   []string
+		absent string
+	}{
+		{"report", []string{"--since", "7d", "-n", "1"}, []string{"Last 7d", "gst alias 1 1 50% 7d ago", "Unused in this period", "gco function 1 0 0%"}, "Never used"},
+		{"top", []string{"--since=2026-03-01"}, []string{"Since 2026-03-01", "gst alias 1 1 50% 7d ago"}, "gco"},
+		{"missed", []string{"-n", "0", "--since", "168h"}, []string{"gco function 1 0 0%", "gst alias 1 1 50% git status"}, "67%"},
+		{"unused", []string{"--since", "1w"}, []string{"gco function", "never function"}, "gst"},
+	} {
+		t.Run(tc.cmd, func(t *testing.T) {
+			out, stderr, code := call(t, now, append([]string{tc.cmd, "--defs", defs}, tc.args...)...)
+			if code != 0 || stderr != "" || strings.Contains(out, tc.absent) {
+				t.Fatalf("%d: %q %q", code, out, stderr)
+			}
+			got := strings.Join(strings.Fields(out), " ")
+			for _, want := range append(tc.want, "3 dated events | 1 undated event excluded") {
+				if !strings.Contains(got, want) {
+					t.Errorf("missing %q in %q", want, got)
+				}
+			}
+		})
+	}
+	// Filters never change the stored sample. An all-time report includes the undated use.
+	out, stderr, code := call(t, now, "top", "--defs", defs)
+	if code != 0 || strings.Contains(out, "excluded") || !strings.Contains(strings.Join(strings.Fields(out), " "), "gst alias 2 1 67%") {
+		t.Fatalf("all-time top: %d %q %q", code, out, stderr)
+	}
+}
+
+func TestReportEmptyAndInvalidWindows(t *testing.T) {
+	defs := setup(t)
+	now := time.Unix(1_800_000_000, 0)
+	call(t, now.Add(-2*time.Hour), "hook", "--defs", defs, "--", "gst")
+	out, stderr, code := call(t, now, "report", "--defs", defs, "--since", "1h")
+	if code != 0 || !strings.Contains(out, "0 dated events") || !strings.Contains(out, "no shortcut uses in this period") || strings.Contains(out, "100%") {
+		t.Fatalf("empty window: %d %q %q", code, out, stderr)
+	}
+	for _, value := range []string{"", "invalid", "0d", "-1d", "2099-01-01"} {
+		out, stderr, code := call(t, now, "report", "--defs", defs, "--since", value)
+		if code == 0 || out != "" || !strings.Contains(stderr, "since") {
+			t.Errorf("--since %q: %d %q %q", value, code, out, stderr)
+		}
 	}
 }
