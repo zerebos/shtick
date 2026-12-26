@@ -29,9 +29,9 @@ type Event struct {
 
 type template struct {
 	def    defs.Def
-	cmds   [][]string // unquoted words per simple command
-	prefix bool       // last command may have extra args
-	words  int        // total template words, for specificity
+	cmds   []shparse.Command
+	prefix bool // last command may have extra args
+	words  int  // total template words, for specificity
 }
 
 // Matcher holds templates for a definition set. Parsing every body on every
@@ -103,8 +103,11 @@ func (m *Matcher) function(name string) (defs.Def, bool) {
 // firstToken is a cheap guess at a body's first word. It may be wrong for
 // quoted first words, which then simply never match.
 func firstToken(v string) string {
-	v = strings.TrimLeft(v, " \t\n")
-	if i := strings.IndexAny(v, " \t\n"); i >= 0 {
+	v = strings.TrimLeft(v, " \t\r\n")
+	if strings.HasPrefix(v, "&") {
+		return "&" // PowerShell call operator
+	}
+	if i := strings.IndexAny(v, " \t\r\n;|&"); i >= 0 {
 		return v[:i]
 	}
 	return v
@@ -136,13 +139,16 @@ func (m *Matcher) templatesFor(word string) []template {
 
 func aliasTemplate(d defs.Def) (template, bool) {
 	sh := shparse.ForShell(string(d.Shell))
-	cmds := toWords(sh, sh.Split(d.Value))
-	if len(cmds) == 0 {
-		return template{}, false
+	cmds := sh.Split(d.Value)
+	t := template{def: d, cmds: cmds, prefix: true}
+	for _, c := range cmds {
+		if len(sh.Strip(c)) == 0 {
+			return template{}, false
+		}
+		t.words += len(c.Words)
 	}
-	t := template{def: d, cmds: cmds, prefix: true, words: count(cmds)}
-	// only worth a nudge if the alias is shorter than what it replaces
-	if len(d.Name) >= len(strings.Join(flatten(cmds), " ")) {
+	// Only worth a nudge if the alias is shorter than what it replaces.
+	if len(d.Name) >= len(expansion(t)) {
 		return template{}, false
 	}
 	return t, true
@@ -151,42 +157,33 @@ func aliasTemplate(d defs.Def) (template, bool) {
 // FunctionTemplate turns a function body into a template if it is a plain
 // sequence of commands, optionally ending with "$@". Bodies with control flow,
 // local variables, or positional parameters other than a trailing "$@" are not
-// templates. Exported for the defs command, which shows why a function is not
-// nudgeable.
+// templates.
 func FunctionTemplate(d defs.Def) (template, bool) {
 	rules := rulesFor(d.Shell)
 	parsed := rules.dialect.Split(d.Value)
 	if len(parsed) == 0 {
 		return template{}, false
 	}
-	t := template{def: d}
+	t := template{def: d, cmds: parsed}
 	for ci, c := range parsed {
-		if len(c) == 0 {
-			continue
-		}
-		if rules.isControl(c[0]) {
+		if rules.isControl(c.Words[0]) {
 			return template{}, false
 		}
-		var words []string
-		for wi, w := range c {
-			last := ci == len(parsed)-1 && wi == len(c)-1
-			if last && rules.argsTail.MatchString(w.Raw) {
-				t.prefix = true
-				continue
-			}
-			if rules.positional.MatchString(w.Raw) {
-				return template{}, false
-			}
-			words = append(words, w.Text)
+		words := c.Words
+		if ci == len(parsed)-1 && rules.argsTail.MatchString(words[len(words)-1].Raw) {
+			t.prefix = true
+			words = words[:len(words)-1]
+			t.cmds[ci].Words = words
 		}
 		if len(words) == 0 {
 			return template{}, false
 		}
-		t.cmds = append(t.cmds, words)
-	}
-	t.words = count(t.cmds)
-	if len(t.cmds) == 0 {
-		return template{}, false
+		for _, w := range words {
+			if rules.positional.MatchString(w.Raw) {
+				return template{}, false
+			}
+		}
+		t.words += len(words)
 	}
 	return t, true
 }
@@ -207,18 +204,14 @@ func (m *Matcher) Line(line string) []Event {
 // a used alias or function or by a missed shortcut, including multi-command spans.
 func (m *Matcher) Match(cmds []shparse.Command) ([]Event, []bool) {
 	var events []Event
-	// typed keeps every word as typed (modifiers included) so templates that
-	// start with sudo or noglob match literally
-	typed := make([][]string, len(cmds))
 	covered := make([]bool, len(cmds))
 
 	for i, c := range cmds {
-		for _, w := range c {
+		for _, w := range c.Words {
 			if g, ok := m.set.Globals[w.Text]; ok && w.Raw == w.Text {
 				events = append(events, Event{Kind: Used, Def: defs.Global, Name: g.Name})
 			}
 		}
-		typed[i] = c.Texts()
 		s := m.sh.Strip(c)
 		if len(s) == 0 {
 			continue
@@ -241,12 +234,10 @@ func (m *Matcher) Match(cmds []shparse.Command) ([]Event, []bool) {
 		start, end int // command span [start, end)
 	}
 	var cands []cand
-	for start, words := range typed {
-		if len(words) == 0 {
-			continue
-		}
-		for _, t := range m.templatesFor(words[0]) {
-			if start+len(t.cmds) <= len(typed) && m.matchAt(t, typed, covered, start) {
+	// Keep modifiers here so templates starting with sudo or noglob match literally.
+	for start, cmd := range cmds {
+		for _, t := range m.templatesFor(cmd.Words[0].Text) {
+			if start+len(t.cmds) <= len(cmds) && m.matchAt(t, cmds, covered, start) {
 				cands = append(cands, cand{t: t, start: start, end: start + len(t.cmds)})
 			}
 		}
@@ -282,13 +273,13 @@ func (m *Matcher) Match(cmds []shparse.Command) ([]Event, []bool) {
 	return events, covered
 }
 
-func (m *Matcher) matchAt(t template, typed [][]string, used []bool, start int) bool {
-	for k, want := range t.cmds {
+func (m *Matcher) matchAt(t template, typed []shparse.Command, used []bool, start int) bool {
+	for k, cmd := range t.cmds {
 		i := start + k
-		if used[i] {
+		if used[i] || (k > 0 && typed[i].Before != cmd.Before) {
 			return false
 		}
-		got := typed[i]
+		got, want := typed[i].Words, cmd.Words
 		last := k == len(t.cmds)-1
 		if len(got) < len(want) {
 			return false
@@ -297,7 +288,7 @@ func (m *Matcher) matchAt(t template, typed [][]string, used []bool, start int) 
 			return false
 		}
 		for j := range want {
-			if got[j] != want[j] && !(j == 0 && m.sh.CaseInsensitive && strings.EqualFold(got[j], want[j])) {
+			if got[j].Text != want[j].Text && !(j == 0 && m.sh.CaseInsensitive && strings.EqualFold(got[j].Text, want[j].Text)) {
 				return false
 			}
 		}
@@ -306,35 +297,16 @@ func (m *Matcher) matchAt(t template, typed [][]string, used []bool, start int) 
 }
 
 func expansion(t template) string {
-	parts := make([]string, len(t.cmds))
+	var b strings.Builder
 	for i, c := range t.cmds {
-		parts[i] = strings.Join(c, " ")
-	}
-	return strings.Join(parts, "; ")
-}
-
-func toWords(sh shparse.Dialect, cmds []shparse.Command) [][]string {
-	var out [][]string
-	for _, c := range cmds {
-		if s := sh.Strip(c); len(s) > 0 {
-			out = append(out, c.Texts())
+		if i > 0 {
+			if c.Before != ";" {
+				b.WriteByte(' ')
+			}
+			b.WriteString(c.Before)
+			b.WriteByte(' ')
 		}
+		b.WriteString(c.String())
 	}
-	return out
-}
-
-func count(cmds [][]string) int {
-	n := 0
-	for _, c := range cmds {
-		n += len(c)
-	}
-	return n
-}
-
-func flatten(cmds [][]string) []string {
-	var out []string
-	for _, c := range cmds {
-		out = append(out, c...)
-	}
-	return out
+	return b.String()
 }

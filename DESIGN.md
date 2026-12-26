@@ -45,7 +45,7 @@ zsh and bash carry hundreds of framework and completion functions. Defaults skip
 
 ### Matching a typed line
 
-The line is split on `|`, `||`, `&&`, `;`, `&`, and newlines (quote, `$( )`, and backtick aware) into simple commands. Leading `VAR=value` words and precommand modifiers (`noglob`, `nocorrect`, `command`, `builtin`, `exec`, `time`, `sudo`, `doas`) are skipped.
+The line is split on `|`, `||`, `&&`, `;`, `&`, and newlines (quote, `$( )`, and backtick aware) into simple commands. Multi-command templates compare the operators inside each matched span, treating a newline as a semicolon and preserving operators across continued lines. Leading `VAR=value` words and precommand modifiers (`noglob`, `nocorrect`, `command`, `builtin`, `exec`, `time`, `sudo`, `doas`) are skipped.
 
 - **Alias use:** the command word is an alias. Global aliases count anywhere in the line.
 - **Function use:** the command word is a tracked function.

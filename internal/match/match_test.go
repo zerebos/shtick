@@ -160,3 +160,45 @@ func TestBashBodies(t *testing.T) {
 		t.Error("mkcd uses $1 and should not be nudgeable")
 	}
 }
+
+func TestCommandSeparators(t *testing.T) {
+	for _, shell := range []defs.Shell{defs.Zsh, defs.Bash, defs.Pwsh} {
+		for _, kind := range []defs.Kind{defs.Alias, defs.Function} {
+			for _, sep := range []string{" && ", " || ", " | ", " & ", "; "} {
+				body := "git fetch" + sep + "git pull"
+				d := defs.Def{Kind: kind, Shell: shell, Name: "sync", Value: body}
+				s := &defs.Set{Shell: shell}
+				if kind == defs.Alias {
+					s.Aliases = map[string]defs.Def{"sync": d}
+				} else {
+					s.Functions = map[string]defs.Def{"sync": d}
+				}
+				m := New(s)
+				for _, typed := range []string{" && ", " || ", " | ", " & ", "; ", "\n"} {
+					line := "echo start; git fetch" + typed + "git pull"
+					got := m.Line(line)
+					if typed == sep || (sep == "; " && typed == "\n") {
+						if len(got) != 1 || got[0].Expansion != body {
+							t.Errorf("%s %s %q on %q: got %+v, want original expansion", shell, kind, body, line, got)
+						}
+					} else if len(got) != 0 {
+						t.Errorf("%s %s %q on %q: unexpected %+v", shell, kind, body, line, got)
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestContinuedOperators(t *testing.T) {
+	s := &defs.Set{Aliases: map[string]defs.Def{
+		"ab": {Kind: defs.Alias, Name: "ab", Value: "first&&second |& third"},
+	}}
+	m := New(s)
+	if got := m.Line("first && # comment\nsecond |&\n third"); len(got) != 1 || got[0].Expansion != "first && second |& third" {
+		t.Errorf("continued command: %+v", got)
+	}
+	if got := m.Line("first && second | third"); len(got) != 0 {
+		t.Errorf("plain pipe matched |&: %+v", got)
+	}
+}

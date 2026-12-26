@@ -57,17 +57,19 @@ func TestName(t *testing.T) {
 
 func TestFindOnlySkipsCoveredCommands(t *testing.T) {
 	s := &defs.Set{Functions: map[string]defs.Def{
-		"sync": {Kind: defs.Function, Name: "sync", Value: "git fetch; git status"},
+		"sync": {Kind: defs.Function, Name: "sync", Value: "git fetch && git status"},
 		"gco":  {Kind: defs.Function, Name: "gco", Value: "git checkout"},
 	}}
 	lines := []string{
 		"git fetch && git status; git status",
+		"git fetch | git status", // both commands are uncovered
 		"git checkout; git checkout main",
 	}
 	got := Find(lines, s, Options{MinCount: 1})
 	want := []Suggestion{
+		{Command: "git status", Count: 2, Name: "gs"},
 		{Command: "git checkout main", Count: 1, Name: "gcm"},
-		{Command: "git status", Count: 1, Name: "gs"},
+		{Command: "git fetch", Count: 1, Name: "gf"},
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("got %+v, want %+v", got, want)

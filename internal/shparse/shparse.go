@@ -16,11 +16,18 @@ type Word struct {
 	Text string
 }
 
-// Command is one simple command: the words between separators.
-type Command []Word
+// Command holds one simple command and the operator linking it to the
+// previous command. A newline between commands is equivalent to a semicolon.
+type Command struct {
+	Words
+	Before string
+}
+
+// Words is a list of words in a command, possibly stripped of modifiers.
+type Words []Word
 
 // Texts returns the unquoted text of each word.
-func (c Command) Texts() []string {
+func (c Words) Texts() []string {
 	out := make([]string, len(c))
 	for i, w := range c {
 		out[i] = w.Text
@@ -29,7 +36,7 @@ func (c Command) Texts() []string {
 }
 
 // String joins the unquoted words with single spaces.
-func (c Command) String() string {
+func (c Words) String() string {
 	return strings.Join(c.Texts(), " ")
 }
 
@@ -40,7 +47,8 @@ func (c Command) String() string {
 func Split(line string) []Command {
 	var (
 		cmds    []Command
-		cur     Command
+		cur     Words
+		before  string
 		raw     strings.Builder
 		text    strings.Builder
 		inWord  bool
@@ -59,10 +67,11 @@ func Split(line string) []Command {
 		text.Reset()
 		inWord = false
 	}
-	flushCmd := func() {
+	flushCmd := func(sep string) {
 		flushWord()
 		if len(cur) > 0 {
-			cmds = append(cmds, cur)
+			cmds = append(cmds, Command{Words: cur, Before: before})
+			before = sep
 		}
 		cur = nil
 	}
@@ -73,7 +82,7 @@ func Split(line string) []Command {
 		if comment {
 			if r == '\n' {
 				comment = false
-				flushCmd()
+				flushCmd(";")
 			}
 			continue
 		}
@@ -158,10 +167,10 @@ func Split(line string) []Command {
 				raw.WriteRune(r)
 				text.WriteRune(r)
 			} else {
-				flushCmd() // subshell or function definition parens
+				flushCmd("(") // subshell or function definition parens
 			}
 		case r == ')':
-			flushCmd()
+			flushCmd(")")
 		case r == '#' && !inWord:
 			comment = true
 			flushWord()
@@ -179,7 +188,14 @@ func Split(line string) []Command {
 				inWord = true
 				continue
 			}
-			flushCmd()
+			if r == '|' && i+1 < len(rs) && rs[i+1] == '&' {
+				i++
+				flushCmd("|&")
+				continue
+			}
+			sep, end := separator(rs, i)
+			flushCmd(sep)
+			i = end
 		case unicode.IsSpace(r):
 			flushWord()
 		default:
@@ -188,8 +204,21 @@ func Split(line string) []Command {
 			inWord = true
 		}
 	}
-	flushCmd()
+	flushCmd("")
 	return cmds
+}
+
+// separator reads a top-level operator. Empty lines after an operator
+// leave it intact because flushCmd only advances on a nonempty command.
+func separator(rs []rune, i int) (string, int) {
+	r := rs[i]
+	if r == '\n' {
+		return ";", i
+	}
+	if (r == '|' || r == '&') && i+1 < len(rs) && rs[i+1] == r {
+		return string(rs[i : i+2]), i + 1
+	}
+	return string(r), i
 }
 
 // precommand modifiers and keywords that come before the real command word.
@@ -210,7 +239,8 @@ var compound = map[string]bool{
 // the first word is the command word. It returns nil for compound commands
 // like for loops whose next word is not a command. Flags given to sudo or
 // doas are skipped too.
-func Strip(c Command) Command {
+func Strip(cmd Command) Words {
+	c := cmd.Words
 	i := 0
 	for i < len(c) {
 		t := c[i].Text

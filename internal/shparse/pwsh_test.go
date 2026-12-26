@@ -67,7 +67,7 @@ func TestStripPwsh(t *testing.T) {
 }
 
 func TestQuotedWordsKeepRaw(t *testing.T) {
-	c := SplitPwsh(`"git" status`)[0]
+	c := SplitPwsh(`"git" status`)[0].Words
 	if c[0].Raw != `"git"` || c[0].Text != "git" {
 		t.Errorf("got %+v", c[0])
 	}

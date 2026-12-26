@@ -88,6 +88,8 @@ Run these from your shell with the plugin loaded so they see the current shell's
 
 In PowerShell, a function body counts as a shortcut when it's a plain command or sequence of commands, optionally ending in `@args` or `$args`. Bodies with `param()`, `$args[0]`, `$_`, or control flow are tracked but not nudged. Command names match regardless of case.
 
+For shortcuts with multiple commands, the operators between them must match. A function that runs `git fetch && git pull` won't be suggested for `git fetch | git pull`. A newline between commands counts like `;`.
+
 ## Which functions count
 
 zsh and bash carry hundreds of framework and completion functions, so shtick skips names starting with `_`, hook functions, prompt themes, unloaded autoloads, and anything defined under oh-my-zsh, zinit, antidote, zim, zplug, prezto, system `site-functions`, bash-completion, oh-my-bash, bash-it, or `/etc/profile.d`. `shtick defs --skipped` lists them with the reason.
