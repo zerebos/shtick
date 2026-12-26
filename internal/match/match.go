@@ -120,13 +120,7 @@ func (m *Matcher) templatesFor(word string) []template {
 	}
 	var ts []template
 	for _, d := range m.byFirst[word] {
-		var t template
-		var ok bool
-		if d.Kind == defs.Function {
-			t, ok = FunctionTemplate(d)
-		} else {
-			t, ok = aliasTemplate(d)
-		}
+		t, ok := compile(d)
 		if ok {
 			ts = append(ts, t)
 		}
@@ -188,10 +182,21 @@ func FunctionTemplate(d defs.Def) (template, bool) {
 	return t, true
 }
 
-// Nudgeable reports whether a function body can be matched against typed lines.
+func compile(d defs.Def) (template, bool) {
+	switch d.Kind {
+	case defs.Alias:
+		return aliasTemplate(d)
+	case defs.Function:
+		return FunctionTemplate(d)
+	}
+	return template{}, false
+}
+
+// Nudgeable reports whether the matcher can build a template for a definition.
 func Nudgeable(d defs.Def) bool {
-	_, ok := FunctionTemplate(d)
-	return ok
+	t, ok := compile(d)
+	// The lazy index must also be able to find this template.
+	return ok && firstToken(d.Value) == t.cmds[0].Words[0].Text
 }
 
 // Line returns the events for one typed line.

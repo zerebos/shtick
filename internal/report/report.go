@@ -194,7 +194,7 @@ func (p Printer) Defs(set *defs.Set, skipped bool) {
 	fmt.Fprintln(w, "NAME\tKIND\tNUDGE\tSOURCE")
 	for _, d := range set.All() {
 		nudge := "yes"
-		if d.Kind == defs.Function && !match.Nudgeable(d) {
+		if !match.Nudgeable(d) {
 			nudge = "no"
 		}
 		if d.Kind == defs.Global {
