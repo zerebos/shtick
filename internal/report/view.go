@@ -16,6 +16,7 @@ type View struct {
 	Shell                           defs.Shell
 	Window, PreviousWindow          *Window
 	Events, Undated, PreviousEvents int
+	Keys, PreviousKeys              *KeyEstimate
 	Top, Unused, Missed             []Row
 	Trends                          []Trend
 }
@@ -28,6 +29,7 @@ func Select(command string, set *defs.Set, recs []store.Record, window *Window, 
 	}
 	current, previous := aggregate(set, recs, window, v.PreviousWindow)
 	v.Events, v.Undated = current.Events, current.Undated
+	v.Keys, v.PreviousKeys = current.Keys, previous.Keys
 	if command == "report" || command == "top" {
 		v.Top = Top(current.Rows, n)
 	}
@@ -96,6 +98,9 @@ func (p Printer) Text(v View) {
 	case "missed":
 		p.Missed(v.Missed)
 	case "report":
+		if v.Keys != nil {
+			fmt.Fprintf(p.W, "Simple aliases (estimated) | %d keys saved | %d more possible\n", v.Keys.Saved, v.Keys.Extra)
+		}
 		fmt.Fprintln(p.W, "Most used")
 		p.Top(v.Top)
 		if v.Window == nil {

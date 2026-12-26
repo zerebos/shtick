@@ -24,6 +24,7 @@ type Row struct {
 	Missed     int
 	LastMissed int64
 	CanNudge   bool
+	Keys       *KeyEstimate
 }
 
 // Adoption is the fraction of observed opportunities taken. A shortcut
@@ -39,6 +40,7 @@ func (r Row) Adoption() (float64, bool) {
 // Result holds counts across the current shell's definitions.
 type Result struct {
 	Rows    []Row
+	Keys    *KeyEstimate
 	Events  int // uses and misses for current definitions before any row limit
 	Undated int // excluded when filtering by time
 }
@@ -108,6 +110,10 @@ func aggregate(set *defs.Set, recs []store.Record, window, previous *Window) (Re
 			continue
 		}
 		target.Events++
+	}
+	result.estimateKeys(set)
+	if previous != nil {
+		prior.estimateKeys(set)
 	}
 	return result, prior
 }
@@ -242,9 +248,9 @@ func (p Printer) Top(rows []Row) {
 		return
 	}
 	w := p.tab()
-	fmt.Fprintln(w, "NAME\tKIND\tUSES\tMISSED\tADOPTION\tLAST USED")
+	fmt.Fprintln(w, "NAME\tKIND\tUSES\tMISSED\tADOPTION\tLAST USED\tEST SAVED")
 	for _, r := range rows {
-		fmt.Fprintf(w, "%s\t%s\t%d\t%d\t%s\t%s\n", r.Def.Name, r.Def.Kind, r.Uses, r.Missed, adoption(r), p.When(r.LastUsed))
+		fmt.Fprintf(w, "%s\t%s\t%d\t%d\t%s\t%s\t%s\n", r.Def.Name, r.Def.Kind, r.Uses, r.Missed, adoption(r), p.When(r.LastUsed), r.Keys.savedText())
 	}
 	w.Flush()
 }
@@ -270,9 +276,9 @@ func (p Printer) Missed(rows []Row) {
 		return
 	}
 	w := p.tab()
-	fmt.Fprintln(w, "NAME\tKIND\tMISSED\tUSES\tADOPTION\tYOU TYPED")
+	fmt.Fprintln(w, "NAME\tKIND\tMISSED\tUSES\tADOPTION\tEST EXTRA\tYOU TYPED")
 	for _, r := range rows {
-		fmt.Fprintf(w, "%s\t%s\t%d\t%d\t%s\t%s\n", r.Def.Name, r.Def.Kind, r.Missed, r.Uses, adoption(r), Summary(r.Def, 48))
+		fmt.Fprintf(w, "%s\t%s\t%d\t%d\t%s\t%s\t%s\n", r.Def.Name, r.Def.Kind, r.Missed, r.Uses, adoption(r), r.Keys.extraText(), Summary(r.Def, 48))
 	}
 	w.Flush()
 }
