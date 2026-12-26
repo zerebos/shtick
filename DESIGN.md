@@ -30,7 +30,7 @@ bash plugin (shtick.bash)
   PS0: history 1 > file, shtick hook -->  same hook, line read from the file
 ```
 
-The binary can't see shell state, so the plugin exports it. On each prompt it checks a cheap signature (counts of aliases, global aliases, and functions). When the signature changes it writes every alias, global alias, and function (with body and source file) to `$state/defs/<pid>.defs`, NUL separated, as `kind name source value` records. A dump may start with a `shell` record naming the shell (`shell\0bash\0\0\0`); dumps without one are zsh. Each shell has its own file because sessions can define different things. Files from dead shells are pruned by PID.
+The binary can't see shell state, so the plugin exports it. On each prompt the zsh plugin compares the NUL-separated definitions, including alias values, function bodies, and source paths, with the previous dump in memory. When the signature changes it writes every alias, global alias, and function (with body and source file) to `$state/defs/<pid>.defs`, NUL separated, as `kind name source value` records. A dump may start with a `shell` record naming the shell (`shell\0bash\0\0\0`); dumps without one are zsh. Each shell has its own file because sessions can define different things. Files from dead shells are pruned by PID.
 
 ### What counts as "your" function
 

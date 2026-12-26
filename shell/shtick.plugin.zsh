@@ -15,21 +15,22 @@ autoload -Uz add-zsh-hook
 typeset -g _shtick_defs="${SHTICK_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/shtick}/defs/$$.defs"
 typeset -g _shtick_sig=""
 
-# Write this shell's aliases and functions for the binary to read. Runs on
-# every prompt but only writes when the counts change. Completion functions
-# (names starting with _) are left out here to keep the dump small.
+# Compare the actual dump so a redefinition refreshes it even when the
+# number of shortcuts is unchanged. Only write to disk when it changes.
 _shtick_dump() {
   emulate -L zsh
-  local -a fns=(${(k)functions:#_*})
-  local sig="${#aliases} ${#galiases} ${#fns}"
+  local -a records
+  local k
+  for k in ${(k)aliases}; do records+=(alias "$k" "" "${aliases[$k]}"); done
+  for k in ${(k)galiases}; do records+=(global "$k" "" "${galiases[$k]}"); done
+  for k in ${(k)functions:#_*}; do
+    records+=(function "$k" "${functions_source[$k]-}" "${functions[$k]}")
+  done
+  local sig="${(pj:\0:)records}"
   [[ $sig == $_shtick_sig && -e $_shtick_defs ]] && return
-  local dir=${_shtick_defs:h} tmp=$_shtick_defs.tmp k
+  local dir=${_shtick_defs:h} tmp=$_shtick_defs.tmp
   [[ -d $dir ]] || mkdir -p -m 700 -- $dir || return
-  {
-    for k in ${(k)aliases}; do print -rN -- alias "$k" "" "${aliases[$k]}"; done
-    for k in ${(k)galiases}; do print -rN -- global "$k" "" "${galiases[$k]}"; done
-    for k in $fns; do print -rN -- function "$k" "${functions_source[$k]-}" "${functions[$k]}"; done
-  } >| $tmp && command mv -f -- $tmp $_shtick_defs && _shtick_sig=$sig
+  print -rN -- "$sig" >| $tmp && command mv -f -- $tmp $_shtick_defs && _shtick_sig=$sig
 }
 
 _shtick_preexec() {

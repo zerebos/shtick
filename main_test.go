@@ -270,7 +270,9 @@ func TestZsh(t *testing.T) {
 	cmd := exec.Command(zsh, "-i")
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "ZDOTDIR="+zdot, "HOME="+dir)
-	cmd.Stdin = strings.NewReader("git status\ngco main\ngit checkout -b x\nshtick top\nshtick unused\n")
+	cmd.Stdin = strings.NewReader("git status\ngco main\ngit checkout -b x\nshtick top\nshtick unused\n" +
+		"alias gst='git stash'\ngit status\ngit stash\n" +
+		"gco() { git commit \"$@\" }\ngit checkout y\ngit commit -m x\n")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("zsh: %v\n%s", err, out)
@@ -281,9 +283,16 @@ func TestZsh(t *testing.T) {
 		"shtick: gco = git checkout",
 		"gco   function  1",
 		"gst   alias  git status",
+		"shtick: gst = git stash",
+		"shtick: gco = git commit",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("zsh output missing %q:\n%s", want, got)
+		}
+	}
+	for _, old := range []string{"shtick: gst = git status", "shtick: gco = git checkout"} {
+		if strings.Count(got, old) != 1 {
+			t.Errorf("stale zsh nudge %q after redefinition:\n%s", old, got)
 		}
 	}
 	if _, err := os.Stat(filepath.Join(dir, "state", "defs")); err != nil {
@@ -469,12 +478,18 @@ func TestBash(t *testing.T) {
 		"shtick top",
 		"shtick missed",
 		"shtick defs --skipped",
+		"shtick import",
+		"shtick import --force",
 	}, "\n") + "\n"
 
 	for _, hc := range []string{"", "ignoreboth"} {
 		t.Run("HISTCONTROL="+hc, func(t *testing.T) {
 			home := filepath.Join(dir, "home"+hc)
 			os.MkdirAll(home, 0o755)
+			// Plain history before the plugin loads. history -a appends live lines.
+			if err := os.WriteFile(filepath.Join(home, "hist"), []byte("git status\ngst\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
 			rc := strings.Join([]string{
 				"export PATH=" + bin + ":$PATH",
 				"export SHTICK_DATA_DIR=" + filepath.Join(home, "data"),
