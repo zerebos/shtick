@@ -88,6 +88,8 @@ Run these from your shell with the plugin loaded so they see the current shell's
 
 In PowerShell, a function body counts as a shortcut when it's a plain command or sequence of commands, optionally ending in `@args` or `$args`. Bodies with `param()`, `$args[0]`, `$_`, or control flow are tracked but not nudged. Command names match regardless of case.
 
+For shortcuts with multiple commands, the operators between them must match. A function that runs `git fetch && git pull` won't be suggested for `git fetch | git pull`. A newline between commands counts like `;`.
+
 ## Which functions count
 
 zsh and bash carry hundreds of framework and completion functions, so shtick skips names starting with `_`, hook functions, prompt themes, unloaded autoloads, and anything defined under oh-my-zsh, zinit, antidote, zim, zplug, prezto, system `site-functions`, bash-completion, oh-my-bash, bash-it, or `/etc/profile.d`. `shtick defs --skipped` lists them with the reason.
@@ -96,6 +98,7 @@ zsh and bash carry hundreds of framework and completion functions, so shtick ski
 
 bash has no hook that sees the line you typed before aliases expand, so the bash plugin reads each command back from history. That means:
 
+- For history without timestamps, the plugin saves the initial byte count of `$HISTFILE` on first load. Both `import` and `import --force` use that boundary. If you upgrade after tracking started, older live commands may already be in that file. To avoid overlap, you can import a pre-tracking backup with `shtick import --histfile PATH`.
 - Commands that never reach history aren't tracked: lines starting with a space under `HISTCONTROL=ignorespace` or `ignoreboth`, lines matching `HISTIGNORE`, and everything while `set +o history` is on.
 - Under `ignoreboth` (Ubuntu's default `.bashrc`), typing the same command twice in a row counts once, because bash drops the repeat the same way it drops a space-prefixed line. With `ignoredups` or `erasedups` alone, repeats count.
 - If [bash-preexec](https://github.com/rcaloras/bash-preexec) is loaded first, shtick uses its hooks instead of `PS0`.

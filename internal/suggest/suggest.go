@@ -111,7 +111,7 @@ func Find(lines []string, set *defs.Set, opt Options) []Suggestion {
 }
 
 // plain words only: no quotes, expansions, globs, paths, or redirections.
-func plain(ws shparse.Command) bool {
+func plain(ws shparse.Words) bool {
 	for _, w := range ws {
 		if w.Raw != w.Text || strings.ContainsAny(w.Text, "$`*?[](){}<>|&;/=~\"'\\@") || w.Text == "" {
 			return false

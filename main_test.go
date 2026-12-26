@@ -270,7 +270,9 @@ func TestZsh(t *testing.T) {
 	cmd := exec.Command(zsh, "-i")
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "ZDOTDIR="+zdot, "HOME="+dir)
-	cmd.Stdin = strings.NewReader("git status\ngco main\ngit checkout -b x\nshtick top\nshtick unused\n")
+	cmd.Stdin = strings.NewReader("git status\ngco main\ngit checkout -b x\nshtick top\nshtick unused\n" +
+		"alias gst='git stash'\ngit status\ngit stash\n" +
+		"gco() { git commit \"$@\" }\ngit checkout y\ngit commit -m x\n")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("zsh: %v\n%s", err, out)
@@ -281,9 +283,16 @@ func TestZsh(t *testing.T) {
 		"shtick: gco = git checkout",
 		"gco   function  1",
 		"gst   alias  git status",
+		"shtick: gst = git stash",
+		"shtick: gco = git commit",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("zsh output missing %q:\n%s", want, got)
+		}
+	}
+	for _, old := range []string{"shtick: gst = git status", "shtick: gco = git checkout"} {
+		if strings.Count(got, old) != 1 {
+			t.Errorf("stale zsh nudge %q after redefinition:\n%s", old, got)
 		}
 	}
 	if _, err := os.Stat(filepath.Join(dir, "state", "defs")); err != nil {
@@ -469,12 +478,18 @@ func TestBash(t *testing.T) {
 		"shtick top",
 		"shtick missed",
 		"shtick defs --skipped",
+		"shtick import",
+		"shtick import --force",
 	}, "\n") + "\n"
 
 	for _, hc := range []string{"", "ignoreboth"} {
 		t.Run("HISTCONTROL="+hc, func(t *testing.T) {
 			home := filepath.Join(dir, "home"+hc)
 			os.MkdirAll(home, 0o755)
+			// Plain history before the plugin loads. history -a appends live lines.
+			if err := os.WriteFile(filepath.Join(home, "hist"), []byte("git status\ngst\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
 			rc := strings.Join([]string{
 				"export PATH=" + bin + ":$PATH",
 				"export SHTICK_DATA_DIR=" + filepath.Join(home, "data"),
@@ -501,6 +516,9 @@ func TestBash(t *testing.T) {
 				t.Fatalf("bash: %v\n%s", err, out)
 			}
 			got := string(out)
+			if strings.Count(got, "imported 2 events from 2 history entries") != 2 {
+				t.Errorf("both imports should stop before live history:\n%s", got)
+			}
 			hidden := 1 // the space-prefixed line is a missed gco unless ignorespace hid it
 			gstUses := 2
 			if hc == "ignoreboth" {
@@ -646,5 +664,44 @@ func TestBashRedefine(t *testing.T) {
 	}
 	if !strings.Contains(string(out), "\nstill-alive\n") {
 		t.Errorf("shell exited early under set -e:\n%s", out)
+	}
+}
+
+func TestBashImportHistoryBoundary(t *testing.T) {
+	for _, tc := range []struct {
+		name, contents, mark string
+		backup               bool
+		want                 int
+		warn                 bool
+	}{
+		{"empty at startup", "gst\n", "0", false, 0, false},
+		{"stamped uses time", "#100\ngst\n#300\ngst\n", "0", false, 1, false},
+		{"no mark", "gst\ngst\n", "", false, 2, true},
+		{"backup ignores active mark", "gst\ngst\n", "0", true, 2, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setup(t)
+			dir := t.TempDir()
+			t.Setenv("SHTICK_STATE_DIR", dir)
+			t.Setenv("SHTICK_HISTFILE", filepath.Join(dir, "hist"))
+			defs := writeDefs(t, dir, [4]string{"shell", "bash", "", ""}, [4]string{"alias", "gst", "", "git status"})
+			hist := os.Getenv("SHTICK_HISTFILE")
+			if tc.backup {
+				hist += ".backup"
+			}
+			if err := os.WriteFile(hist, []byte(tc.contents), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if tc.mark != "" {
+				if err := os.WriteFile(filepath.Join(dir, "bash-history.mark"), []byte(tc.mark), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			call(t, time.Unix(300, 0), "hook", "--defs", defs, "--", "gst")
+			out, stderr, code := call(t, time.Unix(400, 0), "import", "--defs", defs, "--histfile", hist)
+			if code != 0 || !strings.Contains(out, fmt.Sprintf("imported %d events", tc.want)) || strings.Contains(stderr, "twice") != tc.warn {
+				t.Errorf("import: %d %q %q", code, out, stderr)
+			}
+		})
 	}
 }

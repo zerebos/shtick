@@ -30,7 +30,7 @@ bash plugin (shtick.bash)
   PS0: history 1 > file, shtick hook -->  same hook, line read from the file
 ```
 
-The binary can't see shell state, so the plugin exports it. On each prompt it checks a cheap signature (counts of aliases, global aliases, and functions). When the signature changes it writes every alias, global alias, and function (with body and source file) to `$state/defs/<pid>.defs`, NUL separated, as `kind name source value` records. A dump may start with a `shell` record naming the shell (`shell\0bash\0\0\0`); dumps without one are zsh. Each shell has its own file because sessions can define different things. Files from dead shells are pruned by PID.
+The binary can't see shell state, so the plugin exports it. On each prompt the zsh plugin compares the NUL-separated definitions, including alias values, function bodies, and source paths, with the previous dump in memory. When the signature changes it writes every alias, global alias, and function (with body and source file) to `$state/defs/<pid>.defs`, NUL separated, as `kind name source value` records. A dump may start with a `shell` record naming the shell (`shell\0bash\0\0\0`); dumps without one are zsh. Each shell has its own file because sessions can define different things. Files from dead shells are pruned by PID.
 
 ### What counts as "your" function
 
@@ -45,7 +45,7 @@ zsh and bash carry hundreds of framework and completion functions. Defaults skip
 
 ### Matching a typed line
 
-The line is split on `|`, `||`, `&&`, `;`, `&`, and newlines (quote, `$( )`, and backtick aware) into simple commands. Leading `VAR=value` words and precommand modifiers (`noglob`, `nocorrect`, `command`, `builtin`, `exec`, `time`, `sudo`, `doas`) are skipped.
+The line is split on `|`, `||`, `&&`, `;`, `&`, and newlines (quote, `$( )`, and backtick aware) into simple commands. Multi-command templates compare the operators inside each matched span, treating a newline as a semicolon and preserving operators across continued lines. Leading `VAR=value` words and precommand modifiers (`noglob`, `nocorrect`, `command`, `builtin`, `exec`, `time`, `sudo`, `doas`) are skipped.
 
 - **Alias use:** the command word is an alias. Global aliases count anywhere in the line.
 - **Function use:** the command word is a tracked function.
@@ -112,7 +112,7 @@ Reports only count names that exist in the current shell's definitions, so a ren
 
 ### Import
 
-Parses zsh history (extended `: ts:dur;cmd` or plain, with backslash continuations and zsh metafied bytes) or bash history (with or without `#ts` lines). To avoid double counting, it only imports entries older than the first hook event, and only once (`--force` replaces an earlier import).
+Parses zsh history (extended `: ts:dur;cmd` or plain, with backslash continuations and zsh metafied bytes) or bash history (with or without `#ts` lines). Timestamped entries must predate the first hook event. For plain bash history, the plugin saves the initial file length in `$state/bash-history.mark` before prompt hooks append commands. Import reads up to that offset. If the mark is missing, exceeds the file size, or belongs to the active history while importing a separate backup, import reads the whole file and warns about possible overlap with live events. Each shell imports once (`--force` replaces an earlier import).
 
 ### Suggest
 

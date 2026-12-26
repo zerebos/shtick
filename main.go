@@ -487,21 +487,26 @@ func (e env) importHistory(args []string) error {
 	format := formatFor(set)
 	file := histfile(*hist, format)
 	format = historyFormat(file, format)
-	var entries []history.Entry
-	noTimes := false // history without timestamps, cut at the plugin's mark instead
-	if format == history.Pwsh {
-		data, err := os.ReadFile(file)
-		if err != nil {
-			return err
-		}
-		if mark, ok := e.paths.HistoryMark(string(format)); ok && mark < int64(len(data)) {
-			data = data[:mark]
-		}
-		entries = history.ParsePSReadLine(data)
-		noTimes = true
-	} else if entries, err = history.Load(file, format); err != nil {
+	data, err := os.ReadFile(file)
+	if err != nil {
 		return err
 	}
+	// Plain bash and PSReadLine history have no timestamps. The plugin
+	// records the initial file length before any live commands are appended.
+	noTimes := format == history.Pwsh || (format == history.Bash && !history.BashStamped(data))
+	marked := false
+	if noTimes {
+		mark, ok := e.paths.HistoryMark(string(format))
+		// Don't apply the active bash history's offset to a separate backup.
+		if format == history.Bash && filepath.Clean(file) != filepath.Clean(histfile("", format)) {
+			ok = false
+		}
+		if ok && mark <= int64(len(data)) {
+			data = data[:mark]
+			marked = true
+		}
+	}
+	entries := history.ParseFormat(data, format)
 	existing, err := e.paths.Read()
 	if err != nil {
 		return err
@@ -523,6 +528,10 @@ func (e env) importHistory(args []string) error {
 	}
 	if imported && !*force {
 		return errors.New("history was already imported; use --force to redo it")
+	}
+
+	if format == history.Bash && noTimes && !marked && firstHook != 0 {
+		fmt.Fprintln(e.err, "shtick: plain bash history has no matching start mark. Importing the full file may count live commands twice")
 	}
 
 	m := match.New(set)

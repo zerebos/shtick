@@ -8,7 +8,7 @@ import (
 // Dialect is how one shell splits a line and finds the command word.
 type Dialect struct {
 	Split func(string) []Command
-	Strip func(Command) Command
+	Strip func(Command) Words
 	// CaseInsensitive shells match command names ignoring case.
 	CaseInsensitive bool
 }
@@ -43,7 +43,8 @@ func isDoubleQuote(r rune) bool {
 func SplitPwsh(line string) []Command {
 	var (
 		cmds   []Command
-		cur    Command
+		cur    Words
+		before string
 		raw    strings.Builder
 		text   strings.Builder
 		inWord bool
@@ -56,10 +57,11 @@ func SplitPwsh(line string) []Command {
 		text.Reset()
 		inWord = false
 	}
-	flushCmd := func() {
+	flushCmd := func(sep string) {
 		flushWord()
 		if len(cur) > 0 {
-			cmds = append(cmds, cur)
+			cmds = append(cmds, Command{Words: cur, Before: before})
+			before = sep
 		}
 		cur = nil
 	}
@@ -106,8 +108,10 @@ func SplitPwsh(line string) []Command {
 			for i+1 < len(rs) && rs[i+1] != '\n' {
 				i++
 			}
-		case r == '\n' || r == ';' || r == '|':
-			flushCmd()
+		case r == '\n' || r == ';' || r == '|' || (r == '&' && i+1 < len(rs) && rs[i+1] == '&'):
+			sep, end := separator(rs, i)
+			flushCmd(sep)
+			i = end
 		case r == '&':
 			// 2>&1 and *>&1 keep the & in the redirection word
 			if inWord && i > 0 && rs[i-1] == '>' {
@@ -115,16 +119,11 @@ func SplitPwsh(line string) []Command {
 				text.WriteRune(r)
 				continue
 			}
-			if i+1 < len(rs) && rs[i+1] == '&' {
-				i++
-				flushCmd()
-				continue
-			}
 			flushWord()
 			if len(cur) == 0 {
 				cur = append(cur, Word{Raw: "&", Text: "&"}) // call operator
 			} else {
-				flushCmd() // background job
+				flushCmd("&") // background job
 			}
 		case unicode.IsSpace(r):
 			flushWord()
@@ -134,7 +133,7 @@ func SplitPwsh(line string) []Command {
 			inWord = true
 		}
 	}
-	flushCmd()
+	flushCmd("")
 	return cmds
 }
 
@@ -277,7 +276,8 @@ var assignOps = map[string]bool{
 // and a leading variable assignment, so the first word is the command word.
 // It returns nil for keywords like foreach whose next word is not a command,
 // and for assignments written without spaces ($x=git).
-func StripPwsh(c Command) Command {
+func StripPwsh(cmd Command) Words {
+	c := cmd.Words
 	i := 0
 	for i < len(c) {
 		w := c[i]

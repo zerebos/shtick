@@ -21,6 +21,21 @@ _shtick_defs="${SHTICK_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/shtick}/
 _shtick_sig=""
 _shtick_histcmd=""
 
+# Plain bash history has no timestamps. Save its initial byte count before
+# PROMPT_COMMAND can append live commands. Concurrent shells keep the first mark.
+_shtick_mark_history() {
+  local dir=${_shtick_defs%/defs/*} size=0
+  [[ -n ${HISTFILE-} && ! -e $dir/bash-history.mark ]] || return 0
+  if [[ -e $HISTFILE ]]; then
+    [[ -f $HISTFILE ]] || return 0
+    size=$(command wc -c < "$HISTFILE") || return
+  fi
+  [[ -d $dir ]] || mkdir -p -m 700 -- "$dir" || return
+  (set -C; printf '%s\n' "$size" > "$dir/bash-history.mark")
+}
+_shtick_mark_history 2>/dev/null || :
+unset -f _shtick_mark_history
+
 # Write this shell's aliases and functions for the binary to read. Runs on
 # every prompt but only writes when a definition changes. The signature holds
 # every alias name and value and every function body, so redefining one at

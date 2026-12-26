@@ -71,3 +71,20 @@ func TestSummary(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+func TestDefsAliasEligibility(t *testing.T) {
+	s := &defs.Set{Aliases: map[string]defs.Def{
+		"mylist": {Kind: defs.Alias, Name: "mylist", Value: "ls"},
+		"ll":     {Kind: defs.Alias, Name: "ll", Value: "ls -la"},
+		"noop":   {Kind: defs.Alias, Name: "noop", Value: ""},
+		"ab":     {Kind: defs.Alias, Name: "ab", Value: "cd"},
+	}}
+	var b bytes.Buffer
+	Printer{W: &b}.Defs(s, false)
+	got := strings.Join(strings.Fields(b.String()), " ")
+	for _, want := range []string{"mylist alias no", "ll alias yes", "noop alias no", "ab alias no"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in %q", want, got)
+		}
+	}
+}

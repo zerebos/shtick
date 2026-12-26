@@ -80,6 +80,12 @@ func trailingBackslashes(s string) int {
 
 var bashStamp = regexp.MustCompile(`^#\d+$`)
 
+// BashStamped reports whether the file starts with a bash timestamp.
+func BashStamped(data []byte) bool {
+	first, _, _ := bytes.Cut(data, []byte{'\n'})
+	return bashStamp.Match(first)
+}
+
 // ParseBash splits bash history data into entries. When the file starts with
 // a "#<unix time>" line (HISTTIMEFORMAT was set), every entry has one, and
 // the lines up to the next timestamp are one entry: that is how bash saves
@@ -87,7 +93,7 @@ var bashStamp = regexp.MustCompile(`^#\d+$`)
 // Unlike zsh, bash writes bytes as they are, so nothing is unmetafied.
 func ParseBash(data []byte) []Entry {
 	lines := strings.Split(string(data), "\n")
-	stamped := len(lines) > 0 && bashStamp.MatchString(lines[0])
+	stamped := BashStamped(data)
 	var out []Entry
 	var pending int64 // timestamp waiting for its first line
 	newEntry := false
@@ -129,11 +135,16 @@ func Load(file string, format Format) ([]Entry, error) {
 	if err != nil {
 		return nil, err
 	}
+	return ParseFormat(data, format), nil
+}
+
+// ParseFormat parses a history file or its pre-tracking prefix.
+func ParseFormat(data []byte, format Format) []Entry {
 	switch format {
 	case Bash:
-		return ParseBash(data), nil
+		return ParseBash(data)
 	case Pwsh:
-		return ParsePSReadLine(data), nil
+		return ParsePSReadLine(data)
 	}
-	return Parse(data), nil
+	return Parse(data)
 }

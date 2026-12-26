@@ -41,7 +41,7 @@ func TestSplit(t *testing.T) {
 }
 
 func TestRawKeepsQuotes(t *testing.T) {
-	c := Split(`git commit -m "hi there"`)[0]
+	c := Split(`git commit -m "hi there"`)[0].Words
 	if c[3].Raw != `"hi there"` || c[3].Text != "hi there" {
 		t.Fatalf("got raw %q text %q", c[3].Raw, c[3].Text)
 	}
