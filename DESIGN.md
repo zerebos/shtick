@@ -124,6 +124,7 @@ The original log omitted the shell on live records and the definition kind on mi
 | `shtick top [-n N] [--since WHEN]` | most used aliases and functions |
 | `shtick unused [--since WHEN]` | no recorded uses in the period |
 | `shtick missed [-n N] [--since WHEN]` | times you typed the long form |
+| `shtick trends [-n N] [--since WHEN]` | compare adoption and counts with the previous period, default 7d |
 | `shtick suggest` | long commands from history you type often with no alias or function |
 | `shtick import` | one-time backfill from `$HISTFILE` |
 | `shtick defs` | list what shtick is tracking and why something is skipped |
@@ -134,17 +135,37 @@ Reports join on shell, kind, and name, folding name case in PowerShell. Renamed 
 
 ### Adoption and time windows
 
-The four usage commands share one aggregation. With `--since`, it includes only timestamps between the cutoff and the report clock, inclusive at Unix-second resolution. Relative days and weeks are fixed intervals of 24 and 168 hours. A calendar date starts at midnight in the clock's local time zone. The header counts uses plus misses for current definitions before sorting and limiting, and separately counts matching records with timestamp zero. All-time reports include those undated events.
+The five usage commands share one aggregation. With `--since`, it includes only timestamps between the cutoff and the report clock, inclusive at Unix-second resolution. Relative days and weeks are fixed intervals of 24 and 168 hours. A calendar date starts at midnight in the clock's local time zone. The header counts uses plus misses for current definitions before sorting and limiting, and separately counts matching records with timestamp zero. All-time reports include those undated events.
 
 A row's adoption rate is `uses / (uses + misses)` in that sample. The matcher decides whether the current shortcut can produce a nudge, just as it does for `defs`. A rate is undefined for an empty sample or an ineligible definition. The tables reserve 0% and 100% for exact endpoints. Very small nonzero rates and nearly complete rates display as `<1%` and `>99%`. A definition change can affect eligibility even when counts carry over.
 
 Filtering happens during reporting. It leaves stored data, hook behavior, and history import boundaries unchanged.
 
+### Trends
+
+`trends` defaults to the last seven days. The current window is identical to `report --since` for the same clock. Given inclusive endpoints `[start, end]`, the previous window ends at `start - 1` and contains the same number of seconds, including when the start is a local date. A single pass assigns each dated event to at most one window. Undated exclusions count once across the comparison.
+
+Both periods use the same current definitions. The change in percentage points is 100 times the difference between the unrounded adoption rates. If either rate is unknown, the change is unknown. A shortcut stays visible if it has any observations in either period. The busiest shortcuts across both periods come first, with ties broken by name and kind. Recheck small samples before drawing conclusions.
+
+### JSON output
+
+`--json` writes a single version 1 document to stdout. Text and JSON share the same selected rows, order, limits, and totals. Errors go to stderr. Only explicit usage fields are serialized.
+
+| Field | Meaning |
+| --- | --- |
+| `version`, `command`, `shell` | Integer schema version, requested command, and shell from the definitions dump |
+| `window` | Inclusive `start` and `end` in Unix seconds, or `null` for all time |
+| `events`, `undated_excluded` | Current sample size before row limits and number of undated events excluded |
+| `top`, `unused`, `missed` | `report` supplies all three arrays. Each individual command supplies only its own array. Requested empty sections are `[]`. |
+| `previous_window`, `previous_events`, `trends` | Only present for `trends`. The comparison bounds, previous sample size and trend rows. |
+
+Every row has `name`, `kind`, and `can_nudge`. Ordinary rows also have `uses`, `misses`, `adoption` (a fraction or `null`), `last_used`, and `last_missed` (latest known Unix seconds or `null`). Trend rows place those five fields inside `previous` and `current` and provide a numeric or `null` `change_pp`. A zero rate means at least one miss and no uses. JSON omits expansions, arguments and source paths.
+
 ### Import
 
 At shell startup, `shtick mark` saves the start time and size of the history file. The key uses the shell and a SHA-256 digest of the absolute path, lowercased on Windows. Startup reads file metadata only. A new session cannot overwrite the first mark. Each path gets an independent cutoff, while imports replace one snapshot per shell.
 
-Timestamped bash and extended zsh entries must predate the start time. For direct hooks or older plugins with no marks for that shell, the fallback is the earliest live event from that shell. An unmarked backup does not inherit a different marked file's cutoff.
+Timestamped bash and extended zsh entries must predate the start time. For direct hooks or older plugins with no marks for that shell, the fallback is the earliest live event from that shell. An unmarked backup does not inherit a different marked file's cutoff. In mixed zsh history with a time cutoff, undated lines are skipped because their position relative to live tracking is unknown.
 
 Plain zsh, plain bash, and PSReadLine history use the initial byte length. If a size is missing or exceeds the current length, the importer warns about possible overlap and reads the full file. A file rewritten in place can invalidate a byte offset even if the new file is longer. Use a pre-tracking backup in that case.
 

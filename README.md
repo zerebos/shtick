@@ -83,6 +83,7 @@ Open a new terminal after upgrading and run `shtick import` once in each shell. 
 | `shtick top [-n N] [--since WHEN]` | most used shortcuts and their adoption rates |
 | `shtick unused [--since WHEN]` | shortcuts with no recorded uses in the period |
 | `shtick missed [-n N] [--since WHEN]` | times you typed the long form and adoption rates |
+| `shtick trends [-n N] [--since WHEN]` | compare adoption and counts with the previous period, default 7d |
 | `shtick suggest [--min N]` | commands you type often that have no shortcut, with a proposed name |
 | `shtick import [--force]` | one-time backfill from `$HISTFILE` (zsh or bash format) |
 | `shtick defs [--skipped]` | what shtick tracks, whether it can nudge, and what it skips |
@@ -102,7 +103,32 @@ shtick unused --since 2026-03-01
 
 Use `--since` with an interval such as `90m`, `24h`, `7d`, or `2w`, or a local date in `YYYY-MM-DD` format. A day is 24 hours. A date starts at local midnight. Both include the start and run through the current second.
 
-Without a filter, reports include all available history. With a filter, the first line counts uses and misses for current definitions before applying `-n` and shows how many undated events were excluded. Plain shell histories and PSReadLine have no timestamps. An unused shortcut in a filtered report has no recorded uses during that period, even if you used it earlier.
+Without a filter, `report`, `top`, `missed`, and `unused` include all available history. With a filter, the first line counts uses and misses for current definitions before applying `-n` and shows how many undated events were excluded. Plain shell histories and PSReadLine have no timestamps. An unused shortcut in a filtered report has no recorded uses during that period, even if you used it earlier.
+
+### Comparing periods
+
+```text
+$ shtick trends --since 7d
+Last 7d | 2 previous events | 5 current events | 1 undated excluded
+NAME  KIND   PREV USE/MISS  PREV %  NOW USE/MISS  NOW %  CHANGE
+gst   alias  1/1            50%     3/1           75%    +25.0 pp
+gco   alias  0/0            -       0/1           0%     -
+```
+
+`gst` went from one use and one miss to three uses and one miss, up 25 percentage points. The samples are small, so check again after more use. `gco` has no earlier observations, so its change is unknown.
+
+`trends` compares the selected period with the immediately preceding period of equal length. It defaults to seven days and ranks shortcuts by total uses plus misses across both periods. It shows up to 20 rows. Use `-n 0` to see every shortcut with activity in either period. The [local test guide](docs/testing-v0.2.md) reproduces the example without waiting two weeks.
+
+### JSON output
+
+Add `--json` to `report`, `top`, `unused`, `missed`, or `trends` for a single JSON document. For example, these commands use jq to extract declining adoption rates.
+
+```sh
+shtick trends --since 7d -n 0 --json |
+  jq '.trends[] | select(.change_pp != null and .change_pp < 0) | {name, change_pp}'
+```
+
+Adoption is a fraction from 0 to 1. A missing rate or change is `null`. Reports include shortcut names and counts and omit command arguments, definition bodies, and source paths. See the [JSON fields](DESIGN.md#json-output) for scripting details.
 
 ## What gets nudged
 
