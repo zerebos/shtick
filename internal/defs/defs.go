@@ -27,7 +27,7 @@ type Shell string
 const (
 	Zsh  Shell = "zsh"
 	Bash Shell = "bash"
-	Pwsh Shell = "pwsh" // used on the PowerShell branch; harmless to declare here
+	Pwsh Shell = "pwsh"
 )
 
 // shellKind is the record kind that names the shell. It is not a definition.
@@ -55,10 +55,20 @@ type Set struct {
 	Globals   map[string]Def
 	Functions map[string]Def
 	Skipped   []Skipped
+
+	// folded holds lowercased tracked names for shells whose command names
+	// are case-insensitive, and folded skipped names under a "\x00" prefix.
+	folded map[string]bool
 }
+
+// CaseInsensitive reports whether the shell ignores case in command names.
+func (sh Shell) CaseInsensitive() bool { return sh == Pwsh }
 
 // Has reports whether name is a tracked alias or function (not global).
 func (s *Set) Has(name string) bool {
+	if s.folded != nil {
+		return s.folded[strings.ToLower(name)]
+	}
 	_, a := s.Aliases[name]
 	_, f := s.Functions[name]
 	return a || f
@@ -69,6 +79,9 @@ func (s *Set) Has(name string) bool {
 func (s *Set) Defined(name string) bool {
 	if s.Has(name) {
 		return true
+	}
+	if s.folded != nil {
+		return s.folded["\x00"+strings.ToLower(name)]
 	}
 	if _, ok := s.Globals[name]; ok {
 		return true
@@ -163,6 +176,9 @@ func Parse(data []byte, opt Options) (*Set, error) {
 	srcPatterns := opt.IgnoreSources
 	if srcPatterns == nil {
 		srcPatterns = DefaultIgnoreSources
+		if s.Shell == Pwsh {
+			srcPatterns = DefaultPwshIgnoreSources
+		}
 	}
 	srcGlobs := make([]glob, len(srcPatterns))
 	for i, p := range srcPatterns {
@@ -183,7 +199,11 @@ func Parse(data []byte, opt Options) (*Set, error) {
 		if d.Kind == Function && s.Shell == Bash {
 			d = fromBash(d)
 		}
-		if reason := skipReason(d, opt.IgnoreNames, srcGlobs, srcCache); reason != "" {
+		skip := skipReason
+		if s.Shell == Pwsh {
+			skip = pwshSkipReason
+		}
+		if reason := skip(d, opt.IgnoreNames, srcGlobs, srcCache); reason != "" {
 			s.Skipped = append(s.Skipped, Skipped{Def: d, Reason: reason})
 			continue
 		}
@@ -199,6 +219,20 @@ func Parse(data []byte, opt Options) (*Set, error) {
 		}
 	}
 	sort.Slice(s.Skipped, func(i, j int) bool { return s.Skipped[i].Name < s.Skipped[j].Name })
+	if s.Shell.CaseInsensitive() {
+		s.folded = map[string]bool{}
+		for _, m := range []map[string]Def{s.Aliases, s.Functions} {
+			for n := range m {
+				s.folded[strings.ToLower(n)] = true
+			}
+		}
+		for n := range s.Globals {
+			s.folded["\x00"+strings.ToLower(n)] = true
+		}
+		for _, sk := range s.Skipped {
+			s.folded["\x00"+strings.ToLower(sk.Name)] = true
+		}
+	}
 	return s, nil
 }
 
