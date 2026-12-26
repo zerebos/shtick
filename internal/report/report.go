@@ -46,7 +46,14 @@ type Result struct {
 // Build joins the log with the current definitions. Names that no longer exist
 // are dropped.
 func Build(set *defs.Set, recs []store.Record, window *Window) Result {
-	var result Result
+	current, _ := aggregate(set, recs, window, nil)
+	return current
+}
+
+// aggregate joins both periods to the same definitions in one pass. The
+// returned slices have matching indices even for shortcuts with no events.
+func aggregate(set *defs.Set, recs []store.Record, window, previous *Window) (Result, Result) {
+	var result, prior Result
 	type identity struct {
 		kind defs.Kind
 		name string
@@ -59,29 +66,37 @@ func Build(set *defs.Set, recs []store.Record, window *Window) Result {
 	}
 	all := set.All() // sorted by name and kind
 	result.Rows = make([]Row, len(all))
-	rows := make(map[identity]*Row, len(all))
+	rows := make(map[identity]int, len(all))
 	m := match.New(set)
 	for i, d := range all {
 		result.Rows[i] = Row{Def: d, CanNudge: m.CanNudge(d)}
-		rows[key(d.Kind, d.Name)] = &result.Rows[i]
+		rows[key(d.Kind, d.Name)] = i
+	}
+	if previous != nil {
+		prior.Rows = append([]Row(nil), result.Rows...)
 	}
 	for _, r := range recs {
 		if r.Shell != set.Shell {
 			continue
 		}
-		row := rows[key(r.Kind, r.Name)]
-		if row == nil {
+		i, ok := rows[key(r.Kind, r.Name)]
+		if !ok {
 			continue
 		}
+		target := &result
 		if window != nil {
 			if r.Time == 0 {
 				result.Undated++
 				continue
 			}
 			if r.Time < window.Start || r.Time > window.End {
-				continue
+				if previous == nil || r.Time < previous.Start || r.Time > previous.End {
+					continue
+				}
+				target = &prior
 			}
 		}
+		row := &target.Rows[i]
 		switch r.Outcome {
 		case match.Missed:
 			row.Missed++
@@ -89,17 +104,17 @@ func Build(set *defs.Set, recs []store.Record, window *Window) Result {
 		case match.Used:
 			row.Uses++
 			row.LastUsed = max(row.LastUsed, r.Time)
+		default:
+			continue
 		}
+		target.Events++
 	}
-	for _, r := range result.Rows {
-		result.Events += r.Uses + r.Missed
-	}
-	return result
+	return result, prior
 }
 
 // Top returns used rows, most used first.
 func Top(rows []Row, n int) []Row {
-	var out []Row
+	out := []Row{}
 	for _, r := range rows {
 		if r.Uses > 0 {
 			out = append(out, r)
@@ -116,7 +131,7 @@ func Top(rows []Row, n int) []Row {
 
 // Unused returns rows never used, aliases first.
 func Unused(rows []Row) []Row {
-	var out []Row
+	out := []Row{}
 	for _, r := range rows {
 		if r.Uses == 0 {
 			out = append(out, r)
@@ -133,7 +148,7 @@ func Unused(rows []Row) []Row {
 
 // MissedRows returns rows you typed the long form of, most missed first.
 func MissedRows(rows []Row, n int) []Row {
-	var out []Row
+	out := []Row{}
 	for _, r := range rows {
 		if r.Missed > 0 {
 			out = append(out, r)
@@ -186,8 +201,8 @@ func (p Printer) When(ts int64) string {
 	}
 }
 
-// Sample describes the events used for the entire report, before ranking.
-func (p Printer) Sample(result Result) {
+// sample describes the events used for the entire report, before ranking.
+func (p Printer) sample(result View) {
 	if p.Window == nil {
 		return
 	}
