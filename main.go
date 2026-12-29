@@ -33,7 +33,7 @@ var bashPlugin string
 //go:embed shell/shtick.plugin.ps1
 var pwshPlugin string
 
-var version = "0.1.0-dev"
+var version = "0.2.0-dev"
 
 const usage = `shtick tracks your zsh, bash, and PowerShell aliases and functions.
 
@@ -54,6 +54,7 @@ usage:
 report, top, unused, missed and trends accept --json and --since WHEN.
 Use an interval (7d, 24h, 2w) or a local date (YYYY-MM-DD).
 Dated reports exclude undated history. Adoption is uses / (uses + misses).
+EST SAVED and EST EXTRA estimate characters saved and missed for simple aliases.
 
 Run reports through the plugin's shtick function so they see this shell's
 aliases and functions. Data stays in ~/.local/share/shtick.

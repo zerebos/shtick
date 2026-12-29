@@ -141,6 +141,14 @@ A row's adoption rate is `uses / (uses + misses)` in that sample. The matcher de
 
 Filtering happens during reporting. It leaves stored data, hook behavior, and history import boundaries unchanged.
 
+### Keystroke estimates
+
+Reports use the current definitions and existing counts. The estimate for one use is the number of Unicode code points in the alias expansion minus the number in its name. Runs of internal spaces or tabs count as one space. Any arguments after the matched prefix cancel out. Multiplying this difference by uses gives `saved`, and multiplying it by misses gives `extra`. The two figures are independent.
+
+Only nudgeable regular aliases with a positive difference qualify. Names and words must consist of letters, decimal digits, or `-._/+`. Leading or trailing blanks disqualify a definition, as do quoted words, command separators, redirects, variables, globs, and other shell syntax. PowerShell targets must be a single command name. The first word cannot name another known shortcut, and tracked global aliases cannot occur in any position.
+
+Sum eligible rows before ranking, once per period, so row limits and repeated appearances across report sections never change the estimate. An eligible alias with no events has zero saved and extra keys. An unsupported row or a whole period with no eligible activity has no estimate. No new data is collected. Redefining an alias changes the estimate for its existing counts.
+
 ### Trends
 
 `trends` defaults to the last seven days. The current window is identical to `report --since` for the same clock. Given inclusive endpoints `[start, end]`, the previous window ends at `start - 1` and contains the same number of seconds, including when the start is a local date. A single pass assigns each dated event to at most one window. Undated exclusions count once across the comparison.
@@ -156,10 +164,12 @@ Both periods use the same current definitions. The change in percentage points i
 | `version`, `command`, `shell` | Integer schema version, requested command, and shell from the definitions dump |
 | `window` | Inclusive `start` and `end` in Unix seconds, or `null` for all time |
 | `events`, `undated_excluded` | Current sample size before row limits and number of undated events excluded |
+| `estimated_keys` | Current period totals across simple aliases before row limits, as `{"saved":21,"extra":16}` or `null` |
+| `previous_estimated_keys` | Previous period totals or `null`, only on `trends` |
 | `top`, `unused`, `missed` | `report` supplies all three arrays. Each individual command supplies only its own array. Requested empty sections are `[]`. |
 | `previous_window`, `previous_events`, `trends` | Only present for `trends`. The comparison bounds, previous sample size and trend rows. |
 
-Every row has `name`, `kind`, and `can_nudge`. Ordinary rows also have `uses`, `misses`, `adoption` (a fraction or `null`), `last_used`, and `last_missed` (latest known Unix seconds or `null`). Trend rows place those five fields inside `previous` and `current` and provide a numeric or `null` `change_pp`. A zero rate means at least one miss and no uses. JSON omits expansions, arguments and source paths.
+Every row has `name`, `kind`, and `can_nudge`. Ordinary rows also have `uses`, `misses`, `estimated_keys` (per shortcut or `null`), `adoption` (a fraction or `null`), `last_used`, and `last_missed` (latest known Unix seconds or `null`). Trend rows place those six fields inside `previous` and `current` and provide a numeric or `null` `change_pp`. A zero rate means at least one miss and no uses. JSON omits expansions, arguments and source paths.
 
 ### Import
 

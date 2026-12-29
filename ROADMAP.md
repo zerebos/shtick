@@ -16,10 +16,10 @@ The foundation for the next features is [versioned local storage](DESIGN.md#stor
 - [x] Show [adoption rates](README.md#reading-the-reports) beside use and miss counts. Show a dash when the long form cannot be measured.
 - [x] Filter `report`, `top`, `missed`, and `unused` with `--since`. Show the dated sample size and the number of undated events excluded.
 - [x] Compare adoption and counts across adjacent periods with [`shtick trends`](README.md#comparing-periods). Show both sample sizes and changes in percentage points.
-- [ ] Estimate keystrokes saved for simple aliases where the expansion is unambiguous.
+- [x] Estimate [keystrokes saved](README.md#keystroke-estimates) and extra typing from missed simple aliases.
 - [x] Offer [JSON output](DESIGN.md#json-output) with raw counts, the selected window, and explicit missing rates for all five usage commands.
 
-**Next up** is a conservative estimate of keystrokes saved. Once that lands, run the [v0.2 hand tests](docs/testing-v0.2.md) and check the defaults against real daily use.
+**Ready for local testing.** All five v0.2 features are implemented on this branch. Run the [v0.2 hand tests](docs/testing-v0.2.md), then check whether the trend ranking, estimates and reminder frequency feel useful during daily work. Use that feedback to decide what to prioritize in v0.3.
 
 ## Next experiment · Which shortcut should I practice?
 

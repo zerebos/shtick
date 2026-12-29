@@ -10,22 +10,24 @@ shtick: gco = git checkout
 ```
 $ shtick report --since 7d
 Last 7d | 519 dated events | 8 undated events excluded
+Simple aliases (estimated) | 2800 keys saved | 84 more possible
 Most used
-NAME  KIND      USES  MISSED  ADOPTION  LAST USED
-gst   alias     412   0       100%      2m ago
-mkcd  function  37    0       -         3d ago
-gco   function  12    58      17%       3h ago
+NAME  KIND      USES  MISSED  ADOPTION  LAST USED  EST SAVED
+gst   alias     400   12      97%       2m ago     2800
+mkcd  function  37    0       -         3d ago     -
+gco   function  12    58      17%       3h ago     -
 
 Unused in this period
 NAME  KIND   DEFINITION
 gsta  alias  git stash apply
 
 Typed the long way
-NAME  KIND      MISSED  USES  ADOPTION  YOU TYPED
-gco   function  58      12    17%       { git checkout "$@" }
+NAME  KIND      MISSED  USES  ADOPTION  EST EXTRA  YOU TYPED
+gco   function  58      12    17%       -          { git checkout "$@" }
+gst   alias     12      400   97%       84         git status
 ```
 
-Here, you used `gco` on 12 of 70 opportunities. Practicing it would have saved typing `git checkout` 58 times in a week.
+Here, `gst` replaces `git status` and saves seven characters per use. The `gco` function has 58 misses worth practicing. Only simple aliases contribute to the keystroke estimate.
 
 ## Why
 
@@ -105,6 +107,14 @@ Use `--since` with an interval such as `90m`, `24h`, `7d`, or `2w`, or a local d
 
 Without a filter, `report`, `top`, `missed`, and `unused` include all available history. With a filter, the first line counts uses and misses for current definitions before applying `-n` and shows how many undated events were excluded. Plain shell histories and PSReadLine have no timestamps. An unused shortcut in a filtered report has no recorded uses during that period, even if you used it earlier.
 
+### Keystroke estimates
+
+`top` shows **EST SAVED**, the characters you avoided typing by using an alias. `missed` shows **EST EXTRA**, the extra characters in matching long forms. For `gst='git status'`, three uses save an estimated 21 characters and one miss costs seven. Arguments after the shortcut stay the same either way.
+
+`report` totals simple aliases across the selected period before applying `-n`. A dash means shtick cannot estimate the saving reliably. Functions, global aliases, chained shortcuts and shell expressions are excluded. Check the [eligibility rules](DESIGN.md#keystroke-estimates) for details.
+
+The estimate assumes literal typing with today's definitions. Completions, history recall, pasted text and keyboard layout can all affect the actual number of keys pressed. shtick never records physical keypresses.
+
 ### Comparing periods
 
 ```text
@@ -128,7 +138,7 @@ shtick trends --since 7d -n 0 --json |
   jq '.trends[] | select(.change_pp != null and .change_pp < 0) | {name, change_pp}'
 ```
 
-Adoption is a fraction from 0 to 1. A missing rate or change is `null`. Reports include shortcut names and counts and omit command arguments, definition bodies, and source paths. See the [JSON fields](DESIGN.md#json-output) for scripting details.
+Adoption is a fraction from 0 to 1. A missing rate or change is `null`. The `estimated_keys` field contains `saved` and `extra` counts or is `null` when unavailable. Reports include shortcut names and counts and omit command arguments, definition bodies, and source paths. See the [JSON fields](DESIGN.md#json-output) for scripting details.
 
 ## What gets nudged
 

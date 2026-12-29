@@ -9,26 +9,35 @@ import (
 // Export only usage metadata. A defs.Def also contains the expansion or
 // function body and its source path, which must stay out of JSON.
 type jsonReport struct {
-	Version         int         `json:"version"`
-	Command         string      `json:"command"`
-	Shell           defs.Shell  `json:"shell"`
-	Window          *Window     `json:"window"`
-	Events          int         `json:"events"`
-	UndatedExcluded int         `json:"undated_excluded"`
-	PreviousWindow  *Window     `json:"previous_window,omitempty"`
-	PreviousEvents  *int        `json:"previous_events,omitempty"`
-	Top             []jsonRow   `json:"top,omitzero"`
-	Unused          []jsonRow   `json:"unused,omitzero"`
-	Missed          []jsonRow   `json:"missed,omitzero"`
-	Trends          []jsonTrend `json:"trends,omitzero"`
+	Version         int          `json:"version"`
+	Command         string       `json:"command"`
+	Shell           defs.Shell   `json:"shell"`
+	Window          *Window      `json:"window"`
+	Events          int          `json:"events"`
+	UndatedExcluded int          `json:"undated_excluded"`
+	Keys            *KeyEstimate `json:"estimated_keys"`
+	Top             []jsonRow    `json:"top,omitzero"`
+	Unused          []jsonRow    `json:"unused,omitzero"`
+	Missed          []jsonRow    `json:"missed,omitzero"`
+	*jsonComparison
+}
+
+// Keep unknown previous estimates explicit in trends and omit the whole
+// comparison for commands that only describe one period.
+type jsonComparison struct {
+	PreviousKeys   *KeyEstimate `json:"previous_estimated_keys"`
+	PreviousWindow *Window      `json:"previous_window"`
+	PreviousEvents int          `json:"previous_events"`
+	Trends         []jsonTrend  `json:"trends"`
 }
 
 type jsonCounts struct {
-	Uses       int      `json:"uses"`
-	Misses     int      `json:"misses"`
-	Adoption   *float64 `json:"adoption"`
-	LastUsed   *int64   `json:"last_used"`
-	LastMissed *int64   `json:"last_missed"`
+	Keys       *KeyEstimate `json:"estimated_keys"`
+	Uses       int          `json:"uses"`
+	Misses     int          `json:"misses"`
+	Adoption   *float64     `json:"adoption"`
+	LastUsed   *int64       `json:"last_used"`
+	LastMissed *int64       `json:"last_missed"`
 }
 
 type jsonRow struct {
@@ -48,7 +57,7 @@ type jsonTrend struct {
 }
 
 func counts(r Row) jsonCounts {
-	c := jsonCounts{Uses: r.Uses, Misses: r.Missed}
+	c := jsonCounts{Uses: r.Uses, Misses: r.Missed, Keys: r.Keys}
 	if rate, ok := r.Adoption(); ok {
 		c.Adoption = &rate
 	}
@@ -77,11 +86,14 @@ func (p Printer) JSON(v View) error {
 	doc := jsonReport{
 		Version: 1, Command: v.Command, Shell: v.Shell, Window: v.Window,
 		Events: v.Events, UndatedExcluded: v.Undated,
-		Top: jsonRows(v.Top), Unused: jsonRows(v.Unused), Missed: jsonRows(v.Missed),
+		Keys: v.Keys,
+		Top:  jsonRows(v.Top), Unused: jsonRows(v.Unused), Missed: jsonRows(v.Missed),
 	}
 	if v.Trends != nil {
-		doc.PreviousWindow, doc.PreviousEvents = v.PreviousWindow, &v.PreviousEvents
-		doc.Trends = make([]jsonTrend, len(v.Trends))
+		doc.jsonComparison = &jsonComparison{
+			PreviousWindow: v.PreviousWindow, PreviousEvents: v.PreviousEvents,
+			PreviousKeys: v.PreviousKeys, Trends: make([]jsonTrend, len(v.Trends)),
+		}
 		for i, t := range v.Trends {
 			r := t.Current
 			row := jsonTrend{
