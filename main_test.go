@@ -721,7 +721,7 @@ func TestIndependentShellUsageAndImports(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "imported 1 events from 1 history entries") {
 		t.Fatalf("import: %d %q %q", code, out, stderr)
 	}
-	for file, want := range map[string]string{zsh: "gst alias 1 0 0% git status", bash: "gst alias 1 1 50% git stash"} {
+	for file, want := range map[string]string{zsh: "gst alias 1 0 0% 7 git status", bash: "gst alias 1 1 50% 6 git stash"} {
 		out, stderr, code = call(t, time.Unix(400, 0), "missed", "--defs", file)
 		if code != 0 || !strings.Contains(strings.Join(strings.Fields(out), " "), want) {
 			t.Errorf("wanted %q, got %q %q", want, out, stderr)
@@ -794,7 +794,7 @@ func TestReportSince(t *testing.T) {
 	}{
 		{"report", []string{"--since", "7d", "-n", "1"}, []string{"Last 7d", "gst alias 1 1 50% 7d ago", "Unused in this period", "gco function 1 0 0%"}, "Never used"},
 		{"top", []string{"--since=2026-03-01"}, []string{"Since 2026-03-01", "gst alias 1 1 50% 7d ago"}, "gco"},
-		{"missed", []string{"-n", "0", "--since", "168h"}, []string{"gco function 1 0 0%", "gst alias 1 1 50% git status"}, "67%"},
+		{"missed", []string{"-n", "0", "--since", "168h"}, []string{"gco function 1 0 0%", "gst alias 1 1 50% 7 git status"}, "67%"},
 		{"unused", []string{"--since", "1w"}, []string{"gco function", "never function"}, "gst"},
 	} {
 		t.Run(tc.cmd, func(t *testing.T) {

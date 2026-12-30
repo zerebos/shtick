@@ -33,7 +33,7 @@ var bashPlugin string
 //go:embed shell/shtick.plugin.ps1
 var pwshPlugin string
 
-var version = "0.1.0-dev"
+var version = "0.2.0-dev"
 
 const usage = `shtick tracks your zsh, bash, and PowerShell aliases and functions.
 
@@ -42,6 +42,7 @@ usage:
   shtick top [-n N]        most used aliases and functions
   shtick unused            shortcuts with no recorded uses
   shtick missed [-n N]     times you typed the long form
+  shtick trends [-n N]     compare adoption with the previous period (default 7d)
   shtick suggest           frequent commands with no alias or function
   shtick import [--force]  backfill usage from your shell history
   shtick defs [--skipped]  what shtick tracks, and what it skips
@@ -50,8 +51,10 @@ usage:
                            Invoke-Expression (& shtick init pwsh | Out-String)
   shtick version
 
-report, top, unused and missed accept --since 7d, 24h, 2w or YYYY-MM-DD.
+report, top, unused, missed and trends accept --json and --since WHEN.
+Use an interval (7d, 24h, 2w) or a local date (YYYY-MM-DD).
 Dated reports exclude undated history. Adoption is uses / (uses + misses).
+EST SAVED and EST EXTRA estimate characters saved and missed for simple aliases.
 
 Run reports through the plugin's shtick function so they see this shell's
 aliases and functions. Data stays in ~/.local/share/shtick.
@@ -88,7 +91,7 @@ func run(args []string, stdout, stderr io.Writer, now time.Time) int {
 	case "hook":
 		e.hook(rest)
 		return 0 // never fail the shell
-	case "report", "top", "unused", "missed":
+	case "report", "top", "unused", "missed", "trends":
 		err = e.report(cmd, rest)
 	case "suggest":
 		err = e.suggest(rest)
@@ -316,10 +319,15 @@ func (e env) report(cmd string, args []string) error {
 	switch cmd {
 	case "report":
 		fs.IntVar(&n, "n", 10, "rows in the top and missed sections, 0 for all")
-	case "top", "missed":
+	case "top", "missed", "trends":
 		fs.IntVar(&n, "n", 20, "rows to show, 0 for all")
 	}
+	asJSON := fs.Bool("json", false, "write one JSON document with raw counts and adoption rates")
 	var since *string
+	if cmd == "trends" {
+		defaultPeriod := "7d"
+		since = &defaultPeriod
+	}
 	fs.Func("since", "only dated events in the last 24h, 7d, 2w or since YYYY-MM-DD (local)", func(value string) error {
 		since = &value // distinguish an explicit empty value from all time
 		return nil
@@ -331,13 +339,13 @@ func (e env) report(cmd string, args []string) error {
 		return fmt.Errorf("unexpected argument %q", fs.Arg(0))
 	}
 
-	p := e.printer()
+	var window *report.Window
 	if since != nil {
-		window, err := report.Since(*since, e.now)
+		var err error
+		window, err = report.Since(*since, e.now)
 		if err != nil {
 			return fmt.Errorf("--since %q: %w", *since, err)
 		}
-		p.Window = window
 	}
 
 	e.paths.PruneDefs()
@@ -349,28 +357,11 @@ func (e env) report(cmd string, args []string) error {
 	if err != nil {
 		return err
 	}
-	result := report.Build(set, recs, p.Window)
-	p.Sample(result)
-	rows := result.Rows
-	switch cmd {
-	case "top":
-		p.Top(report.Top(rows, n))
-	case "unused":
-		p.Unused(report.Unused(rows))
-	case "missed":
-		p.Missed(report.MissedRows(rows, n))
-	case "report":
-		fmt.Fprintln(e.out, "Most used")
-		p.Top(report.Top(rows, n))
-		if p.Window == nil {
-			fmt.Fprintln(e.out, "\nNever used")
-		} else {
-			fmt.Fprintln(e.out, "\nUnused in this period")
-		}
-		p.Unused(report.Unused(rows))
-		fmt.Fprintln(e.out, "\nTyped the long way")
-		p.Missed(report.MissedRows(rows, n))
+	view := report.Select(cmd, set, recs, window, n)
+	if *asJSON {
+		return e.printer().JSON(view)
 	}
+	e.printer().Text(view)
 	return nil
 }
 

@@ -10,8 +10,9 @@ import (
 // Window includes both endpoints at the same second resolution as the log.
 // A nil window means all time, including entries without timestamps.
 type Window struct {
-	Start, End int64
-	Label      string
+	Start int64  `json:"start"`
+	End   int64  `json:"end"`
+	Label string `json:"-"`
 }
 
 // Since accepts a rolling interval or the beginning of a local calendar day.
@@ -40,4 +41,11 @@ func Since(value string, now time.Time) (*Window, error) {
 		return nil, fmt.Errorf("expected a positive interval (24h, 7d, 2w) or YYYY-MM-DD")
 	}
 	return &Window{now.Add(-span).Unix(), now.Unix(), "Last " + value}, nil
+}
+
+// Previous ends one second before the current window. Both endpoints
+// count, so even a report starting at the current second has a comparison.
+func (w Window) Previous() *Window {
+	end := w.Start - 1
+	return &Window{Start: end - (w.End - w.Start), End: end}
 }
